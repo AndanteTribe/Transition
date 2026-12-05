@@ -14,6 +14,7 @@ using static Transition.SceneRepository;
 
 namespace Transition
 {
+    /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     public abstract class ContentDirectorySceneRepository<TSceneKind> : ContentDirectorySceneRepository<TSceneKind, DefaultPopupKind> where TSceneKind : unmanaged, Enum
     {
         public override UniTask<PopupScope> LoadAsync(DefaultPopupKind _, CancellationToken cancellationToken = default)
@@ -26,6 +27,8 @@ namespace Transition
         }
     }
 
+    /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
+    /// <typeparam name="TPopupKind">Popup key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     public abstract class ContentDirectorySceneRepository<TSceneKind, TPopupKind> : SceneRepository<TSceneKind, TPopupKind, Scene>
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
