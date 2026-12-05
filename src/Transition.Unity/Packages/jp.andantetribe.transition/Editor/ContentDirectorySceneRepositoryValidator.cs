@@ -10,7 +10,16 @@ namespace Transition.Editor
     public static class ContentDirectorySceneRepositoryValidator
     {
         /// <summary>
-        /// Returns registration warnings for this repository, or an empty list if none are found.
+        /// Checks scene registrations and, if the repository supports popups, popup registrations.
+        /// Returns a warning for each violation of the following rules:
+        /// <list type="number">
+        /// <item><description>Each entry must have a scene assigned.</description></item>
+        /// <item><description>Each assigned GUID must resolve to an existing <see cref="SceneAsset"/>.</description></item>
+        /// <item><description>A registered scene must not be enabled in the active Build Profile's Scene List.</description></item>
+        /// <item><description>A scene may be shared across scene kinds but must appear only once within each kind.</description></item>
+        /// <item><description>A scene must not be registered as both a regular scene and a popup.</description></item>
+        /// <item><description>A scene must not be registered for more than one popup kind.</description></item>
+        /// </list>
         /// </summary>
         public static IReadOnlyList<string> Validate<TSceneKind, TPopupKind>(ContentDirectorySceneRepository<TSceneKind, TPopupKind> repository)
             where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
@@ -22,6 +31,14 @@ namespace Transition.Editor
         internal static IReadOnlyList<string> Validate(SerializedObject repository)
         {
             var warnings = new List<string>();
+            var playerScenes = new HashSet<GUID>();
+            foreach (var scene in EditorBuildSettings.scenes)
+            {
+                if (scene.enabled)
+                {
+                    playerScenes.Add(scene.guid);
+                }
+            }
             var scenes = repository.FindProperty("_scenes");
             var firstSceneEntry = new Dictionary<GUID, int>();
             var firstIndex = new Dictionary<GUID, int>();
@@ -41,6 +58,10 @@ namespace Transition.Editor
                     if (AssetDatabase.GetMainAssetTypeFromGUID(guid) != typeof(SceneAsset))
                     {
                         warnings.Add($"{GetKindName(entry)}: Element {j} does not reference an existing scene asset (GUID: {guid}).");
+                    }
+                    if (playerScenes.Contains(guid))
+                    {
+                        warnings.Add($"{GetKindName(entry)}: Remove element {j}; this scene is already included in the Player's Scene List.");
                     }
                     firstSceneEntry.TryAdd(guid, i);
                     if (firstIndex.TryAdd(guid, j))
@@ -72,6 +93,10 @@ namespace Transition.Editor
                 if (AssetDatabase.GetMainAssetTypeFromGUID(guid) != typeof(SceneAsset))
                 {
                     warnings.Add($"Popup {GetKindName(entry)} does not reference an existing scene asset (GUID: {guid}).");
+                }
+                if (playerScenes.Contains(guid))
+                {
+                    warnings.Add($"Remove the scene registered for popup {GetKindName(entry)}; this scene is already included in the Player's Scene List.");
                 }
                 if (firstSceneEntry.TryGetValue(guid, out var sceneIndex))
                 {
