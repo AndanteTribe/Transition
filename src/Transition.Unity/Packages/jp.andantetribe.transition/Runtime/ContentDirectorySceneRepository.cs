@@ -197,11 +197,18 @@ namespace Transition
             {
                 await operation.ToUniTask(cancellationToken: cancellationToken);
             }
-            catch
+            catch (Exception loadError)
             {
-                // Unity scene loads cannot be canceled once started.
-                await operation.ToUniTask();
-                await UnloadCoreAsync(loadedScene, CancellationToken.None);
+                try
+                {
+                    // Unity scene loads cannot be canceled once started.
+                    await operation.ToUniTask();
+                    await UnloadCoreAsync(loadedScene, CancellationToken.None);
+                }
+                catch (Exception cleanupError)
+                {
+                    throw new AggregateException(loadError, cleanupError);
+                }
 
                 throw;
             }
