@@ -12,7 +12,16 @@ namespace Transition
     {
         public enum LoadExecutionMode : byte
         {
+            /// <summary>
+            /// Processes one scene at a time. A failure or cancellation is propagated before the next scene starts.
+            /// </summary>
             Sequential,
+
+            /// <summary>
+            /// Waits for all started scene operations. If any of them fails, their exceptions are reported
+            /// in an <see cref="AggregateException"/>, including any cancellations. If cancellation is the
+            /// only reason for failure, an <see cref="OperationCanceledException"/> is propagated instead.
+            /// </summary>
             Parallel
         }
 
