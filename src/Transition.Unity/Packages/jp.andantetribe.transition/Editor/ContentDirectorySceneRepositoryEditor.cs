@@ -13,6 +13,11 @@ namespace Transition.Editor
         {
             var root = new VisualElement();
             InspectorElement.FillDefaultInspector(root, serializedObject, this);
+            if (!ContentDirectorySceneRepositoryValidator.SupportsPopups(target.GetType()))
+            {
+                var popups = root.Query<PropertyField>().Where(static field => field.bindingPath == "_popups").First();
+                popups?.RemoveFromHierarchy();
+            }
             var warnings = new VisualElement();
             root.Add(warnings);
             RefreshWarnings(serializedObject, warnings);
