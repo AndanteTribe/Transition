@@ -35,6 +35,7 @@ namespace Transition.Editor
                     var guid = ids.GetArrayElementAtIndex(j).FindPropertyRelative("m_SceneGUID").guidValue;
                     if (guid == default)
                     {
+                        warnings.Add($"{GetKindName(entry)}: Element {j} has no scene assigned.");
                         continue;
                     }
                     firstSceneEntry.TryAdd(guid, i);
@@ -56,6 +57,7 @@ namespace Transition.Editor
                 var guid = entry.FindPropertyRelative("value").FindPropertyRelative("m_SceneGUID").guidValue;
                 if (guid == default)
                 {
+                    warnings.Add($"Popup {GetKindName(entry)} has no scene assigned.");
                     continue;
                 }
                 if (firstSceneEntry.TryGetValue(guid, out var sceneIndex))
