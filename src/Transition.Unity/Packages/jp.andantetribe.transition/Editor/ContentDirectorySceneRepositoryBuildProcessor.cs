@@ -11,7 +11,7 @@ namespace Transition.Editor
 {
     internal sealed class ContentDirectorySceneRepositoryBuildProcessor : BuildPlayerProcessor
     {
-        private const string DirectoryName = "jp.andantetribe.transition.scenes";
+        private const string DirectoryName = ContentDirectorySceneRepositoryInitializer.DirectoryName;
         private const string WebManifest = "Library/PlayerDataCache/WebGLPreloadedStreamingAssets/" + DirectoryName + ".manifest";
 
         public override void PrepareForBuild(BuildPlayerContext context)
