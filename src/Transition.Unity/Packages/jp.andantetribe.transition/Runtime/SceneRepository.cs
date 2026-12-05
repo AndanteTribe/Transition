@@ -30,7 +30,7 @@ namespace Transition
             private readonly SceneRepository<TSceneKind, TPopupKind, TPopupHandle>? _repository;
             private readonly TPopupHandle _handle;
 
-            internal PopupScope(SceneRepository<TSceneKind, TPopupKind, TPopupHandle> repository, TPopupHandle handle)
+            public PopupScope(SceneRepository<TSceneKind, TPopupKind, TPopupHandle> repository, TPopupHandle handle)
             {
                 _repository = repository;
                 _handle = handle;
