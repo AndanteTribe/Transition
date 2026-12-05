@@ -1,0 +1,10 @@
+{
+    "name": "Transition.Editor",
+    "rootNamespace": "Transition.Editor",
+    "references": [
+        "GUID:8d2be6990ab285b4791a3d859ea7c453"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
