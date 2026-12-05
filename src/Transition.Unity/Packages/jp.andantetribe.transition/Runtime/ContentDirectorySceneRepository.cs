@@ -58,7 +58,7 @@ namespace Transition
 
             for (var i = 0; i < nextScenes.Length; i++)
             {
-                if (Array.IndexOf(currentScenes, nextScenes[i]) < 0)
+                if (ShouldLoadScene(currentScenes, nextScenes[i]))
                 {
                     var remainingNextScenes = new ArraySegment<LoadableSceneId>(nextScenes, i, nextScenes.Length - i);
                     return executionMode switch
@@ -135,6 +135,9 @@ namespace Transition
 
         #region LoadImplementation
 
+        private static bool ShouldLoadScene(LoadableSceneId[] current, LoadableSceneId scene) =>
+            Array.IndexOf(current, scene) < 0 || !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
+
         private static async UniTask LoadSequentialAsync(
             LoadableSceneId[] current,
             ArraySegment<LoadableSceneId> next,
@@ -144,12 +147,10 @@ namespace Transition
 
             foreach (var scene in next.Slice(1))
             {
-                if (Array.IndexOf(current, scene) >= 0)
+                if (ShouldLoadScene(current, scene))
                 {
-                    continue;
+                    await LoadCoreAsync(scene, cancellationToken);
                 }
-
-                await LoadCoreAsync(scene, cancellationToken);
             }
         }
 
@@ -167,13 +168,11 @@ namespace Transition
                 for (var i = 1; i < next.Count; i++)
                 {
                     var scene = next[i];
-                    if (Array.IndexOf(current, scene) >= 0)
+                    if (ShouldLoadScene(current, scene))
                     {
-                        continue;
+                        tasks[taskCount] = LoadCoreAsync(scene, cancellationToken).AsUniTask();
+                        taskCount++;
                     }
-
-                    tasks[taskCount] = LoadCoreAsync(scene, cancellationToken).AsUniTask();
-                    taskCount++;
                 }
             }
             catch (Exception ex)
