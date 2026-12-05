@@ -38,6 +38,10 @@ namespace Transition.Editor
                         warnings.Add($"{GetKindName(entry)}: Element {j} has no scene assigned.");
                         continue;
                     }
+                    if (AssetDatabase.GetMainAssetTypeFromGUID(guid) != typeof(SceneAsset))
+                    {
+                        warnings.Add($"{GetKindName(entry)}: Element {j} does not reference an existing scene asset (GUID: {guid}).");
+                    }
                     firstSceneEntry.TryAdd(guid, i);
                     if (firstIndex.TryAdd(guid, j))
                     {
@@ -64,6 +68,10 @@ namespace Transition.Editor
                 {
                     warnings.Add($"Popup {GetKindName(entry)} has no scene assigned.");
                     continue;
+                }
+                if (AssetDatabase.GetMainAssetTypeFromGUID(guid) != typeof(SceneAsset))
+                {
+                    warnings.Add($"Popup {GetKindName(entry)} does not reference an existing scene asset (GUID: {guid}).");
                 }
                 if (firstSceneEntry.TryGetValue(guid, out var sceneIndex))
                 {
