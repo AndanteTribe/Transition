@@ -43,7 +43,6 @@ namespace Transition
         public override UniTask LoadAsync(
             TSceneKind current,
             TSceneKind next,
-            LoadExecutionMode executionMode = LoadExecutionMode.Sequential,
             CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -64,12 +63,7 @@ namespace Transition
                 if (ShouldLoadScene(currentScenes, nextScenes[i]))
                 {
                     var remainingNextScenes = new ArraySegment<LoadableSceneId>(nextScenes, i, nextScenes.Length - i);
-                    return executionMode switch
-                    {
-                        LoadExecutionMode.Sequential => LoadSequentialAsync(currentScenes, remainingNextScenes, cancellationToken),
-                        LoadExecutionMode.Parallel => LoadParallelAsync(currentScenes, remainingNextScenes, cancellationToken),
-                        _ => UniTask.FromException(new ArgumentOutOfRangeException(nameof(executionMode))),
-                    };
+                    return LoadCoreAsync(currentScenes, remainingNextScenes, cancellationToken);
                 }
             }
 
@@ -79,7 +73,6 @@ namespace Transition
         public override UniTask UnloadAsync(
             TSceneKind current,
             TSceneKind next,
-            LoadExecutionMode executionMode = LoadExecutionMode.Parallel,
             CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -100,12 +93,7 @@ namespace Transition
                 if (Array.IndexOf(nextScenes, currentScenes[i]) < 0)
                 {
                     var remaining = new ArraySegment<LoadableSceneId>(currentScenes, i, currentScenes.Length - i);
-                    return executionMode switch
-                    {
-                        LoadExecutionMode.Sequential => UnloadSequentialAsync(remaining, nextScenes, cancellationToken),
-                        LoadExecutionMode.Parallel => UnloadParallelAsync(remaining, nextScenes, cancellationToken),
-                        _ => UniTask.FromException(new ArgumentOutOfRangeException(nameof(executionMode))),
-                    };
+                    return UnloadCoreAsync(remaining, nextScenes, cancellationToken);
                 }
             }
 
@@ -129,35 +117,19 @@ namespace Transition
                 ContentDirectorySceneRepository<TSceneKind, TPopupKind> repository,
                 CancellationToken cancellationToken)
             {
-                var scene = await LoadCoreAsync(id, cancellationToken);
+                var scene = await LoadSingleAsync(id, cancellationToken);
                 return new PopupScope(repository, scene);
             }
         }
 
-        protected override UniTask UnloadPopupAsync(Scene handle) => UnloadCoreAsync(handle, CancellationToken.None);
+        protected override UniTask UnloadPopupAsync(Scene handle) => UnloadSingleAsync(handle, CancellationToken.None);
 
         #region LoadImplementation
 
         private static bool ShouldLoadScene(LoadableSceneId[] current, LoadableSceneId scene) =>
             Array.IndexOf(current, scene) < 0 || !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
 
-        private static async UniTask LoadSequentialAsync(
-            LoadableSceneId[] current,
-            ArraySegment<LoadableSceneId> next,
-            CancellationToken cancellationToken)
-        {
-            await LoadCoreAsync(next[0], cancellationToken);
-
-            foreach (var scene in next.Slice(1))
-            {
-                if (ShouldLoadScene(current, scene))
-                {
-                    await LoadCoreAsync(scene, cancellationToken);
-                }
-            }
-        }
-
-        private static UniTask LoadParallelAsync(
+        private static UniTask LoadCoreAsync(
             LoadableSceneId[] current,
             ArraySegment<LoadableSceneId> next,
             CancellationToken cancellationToken)
@@ -166,14 +138,14 @@ namespace Transition
             var taskCount = 0;
             try
             {
-                tasks[taskCount] = LoadCoreAsync(next[0], cancellationToken).AsUniTask();
+                tasks[taskCount] = LoadSingleAsync(next[0], cancellationToken).AsUniTask();
                 taskCount++;
                 for (var i = 1; i < next.Count; i++)
                 {
                     var scene = next[i];
                     if (ShouldLoadScene(current, scene))
                     {
-                        tasks[taskCount] = LoadCoreAsync(scene, cancellationToken).AsUniTask();
+                        tasks[taskCount] = LoadSingleAsync(scene, cancellationToken).AsUniTask();
                         taskCount++;
                     }
                 }
@@ -186,7 +158,7 @@ namespace Transition
             return AwaitAllAsync(tasks, taskCount);
         }
 
-        private static async UniTask<Scene> LoadCoreAsync(LoadableSceneId scene, CancellationToken cancellationToken)
+        private static async UniTask<Scene> LoadSingleAsync(LoadableSceneId scene, CancellationToken cancellationToken)
         {
             var operation = SceneManager.LoadSceneAsync(scene, new LoadSceneParameters(LoadSceneMode.Additive));
             if (operation == null)
@@ -206,7 +178,7 @@ namespace Transition
                 {
                     // Unity scene loads cannot be canceled once started.
                     await operation.ToUniTask();
-                    await UnloadCoreAsync(loadedScene, CancellationToken.None);
+                    await UnloadSingleAsync(loadedScene, CancellationToken.None);
                 }
                 catch (Exception cleanupError)
                 {
@@ -228,33 +200,20 @@ namespace Transition
 
         #region UnloadImplementation
 
-        private static async UniTask UnloadSequentialAsync(
-            ArraySegment<LoadableSceneId> remaining, LoadableSceneId[] next, CancellationToken cancellationToken)
-        {
-            await UnloadCoreAsync(remaining[0], cancellationToken);
-            foreach (var id in remaining.Slice(1))
-            {
-                if (Array.IndexOf(next, id) < 0)
-                {
-                    await UnloadCoreAsync(id, cancellationToken);
-                }
-            }
-        }
-
-        private static UniTask UnloadParallelAsync(
+        private static UniTask UnloadCoreAsync(
             ArraySegment<LoadableSceneId> remaining, LoadableSceneId[] next, CancellationToken cancellationToken)
         {
             var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Count);
             var taskCount = 0;
             try
             {
-                tasks[taskCount] = UnloadCoreAsync(remaining[0], cancellationToken);
+                tasks[taskCount] = UnloadSingleAsync(remaining[0], cancellationToken);
                 taskCount++;
                 foreach (var id in remaining.Slice(1))
                 {
                     if (Array.IndexOf(next, id) < 0)
                     {
-                        tasks[taskCount] = UnloadCoreAsync(id, cancellationToken);
+                        tasks[taskCount] = UnloadSingleAsync(id, cancellationToken);
                         taskCount++;
                     }
                 }
@@ -268,10 +227,10 @@ namespace Transition
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static UniTask UnloadCoreAsync(LoadableSceneId id, CancellationToken cancellationToken) =>
-            UnloadCoreAsync(SceneManager.GetSceneByLoadableSceneId(id), cancellationToken);
+        private static UniTask UnloadSingleAsync(LoadableSceneId id, CancellationToken cancellationToken) =>
+            UnloadSingleAsync(SceneManager.GetSceneByLoadableSceneId(id), cancellationToken);
 
-        private static async UniTask UnloadCoreAsync(Scene scene, CancellationToken cancellationToken)
+        private static async UniTask UnloadSingleAsync(Scene scene, CancellationToken cancellationToken)
         {
             if (!scene.isLoaded)
             {
