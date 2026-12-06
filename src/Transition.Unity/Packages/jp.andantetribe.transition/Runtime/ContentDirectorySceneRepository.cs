@@ -15,22 +15,28 @@ using static Transition.SceneRepository;
 
 namespace Transition
 {
+    /// <summary>
+    /// A <see cref="SceneRepository{TSceneKind, TPopupKind}"/> that uses a Content Directory.
+    /// </summary>
     /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     public abstract class ContentDirectorySceneRepository<TSceneKind> : ContentDirectorySceneRepository<TSceneKind, DefaultPopupKind> where TSceneKind : unmanaged, Enum
     {
-        public override UniTask<PopupScope> LoadAsync(DefaultPopupKind _, CancellationToken cancellationToken = default)
+        public override UniTask<IUniTaskAsyncDisposable> LoadAsync(DefaultPopupKind _, CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
             {
-                return UniTask.FromCanceled<PopupScope>(cancellationToken);
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
             }
-            return UniTask.FromException<PopupScope>(new NotSupportedException("Popup loading requires a repository with an explicit popup kind."));
+            return UniTask.FromException<IUniTaskAsyncDisposable>(new NotSupportedException("Popup loading requires a repository with an explicit popup kind."));
         }
     }
 
+    /// <summary>
+    /// A <see cref="SceneRepository{TSceneKind, TPopupKind}"/> that uses a Content Directory.
+    /// </summary>
     /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     /// <typeparam name="TPopupKind">Popup key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
-    public abstract class ContentDirectorySceneRepository<TSceneKind, TPopupKind> : SceneRepository<TSceneKind, TPopupKind, Scene>
+    public abstract class ContentDirectorySceneRepository<TSceneKind, TPopupKind> : SceneRepository<TSceneKind, TPopupKind>
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
 #pragma warning disable UAC1016
@@ -101,30 +107,27 @@ namespace Transition
             return UniTask.CompletedTask;
         }
 
-        public override UniTask<PopupScope> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
+        public override UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
             {
-                return UniTask.FromCanceled<PopupScope>(cancellationToken);
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
             }
             if (!_popups.TryGetValue(kind, out var id))
             {
-                return UniTask.FromException<PopupScope>(new ArgumentException($"Popup {kind} is not registered.", nameof(kind)));
+                return UniTask.FromException<IUniTaskAsyncDisposable>(new ArgumentException($"Popup {kind} is not registered.", nameof(kind)));
             }
-            return LoadPopupAsync(id, this, cancellationToken);
+            return LoadPopupAsync(id, cancellationToken);
 
-            static async UniTask<PopupScope> LoadPopupAsync(
+            static async UniTask<IUniTaskAsyncDisposable> LoadPopupAsync(
                 LoadableSceneId id,
-                ContentDirectorySceneRepository<TSceneKind, TPopupKind> repository,
                 CancellationToken cancellationToken)
             {
                 var operation = SceneManager.LoadSceneAsync(id, new LoadSceneParameters(LoadSceneMode.Additive));
                 var scene = await LoadSingleAsync(operation, cancellationToken);
-                return new PopupScope(repository, scene);
+                return PopupScope.Create(scene);
             }
         }
-
-        protected override UniTask UnloadPopupAsync(Scene handle) => UnloadSingleAsync(handle, CancellationToken.None);
 
         #region LoadImplementation
 
@@ -367,6 +370,34 @@ namespace Transition
             }
 
             throw new AggregateException(errors);
+        }
+
+        private sealed class PopupScope : IUniTaskAsyncDisposable
+        {
+            private static PopupScope? s_head;
+            private PopupScope? _next;
+            private Scene? _scene;
+
+            public static PopupScope Create(Scene scene)
+            {
+                var scope = s_head ?? new PopupScope();
+                s_head = scope._next;
+                scope._next = null;
+                scope._scene = scene;
+                return scope;
+            }
+
+            public UniTask DisposeAsync()
+            {
+                if (_scene is not { } scene)
+                {
+                    return default;
+                }
+                _scene = null;
+                _next = s_head;
+                s_head = this;
+                return UnloadSingleAsync(scene, CancellationToken.None);
+            }
         }
     }
 }
