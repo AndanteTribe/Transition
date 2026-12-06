@@ -297,26 +297,39 @@ namespace Transition
         private static UniTask UnloadSingleAsync(LoadableSceneId id, CancellationToken cancellationToken) =>
             UnloadSingleAsync(SceneManager.GetSceneByLoadableSceneId(id), cancellationToken);
 
-        private static async UniTask UnloadSingleAsync(Scene scene, CancellationToken cancellationToken)
+        private static UniTask UnloadSingleAsync(Scene scene, CancellationToken cancellationToken)
         {
             if (!scene.isLoaded)
             {
-                return;
+                return UniTask.CompletedTask;
             }
 
-            var operation = SceneManager.UnloadSceneAsync(scene);
+            AsyncOperation? operation;
+            try
+            {
+                operation = SceneManager.UnloadSceneAsync(scene);
+            }
+            catch (Exception ex)
+            {
+                return UniTask.FromException(ex);
+            }
+
             if (operation == null)
             {
-                throw new InvalidOperationException($"Failed to unload scene {scene.name}.");
+                return UniTask.FromException(new InvalidOperationException($"Failed to unload scene {scene.name}."));
             }
+            return UnloadSingleCoreAsync(scene, operation, cancellationToken);
 
-            // An unload cannot be canceled once started.
-            await operation.ToUniTask();
-            if (scene.isLoaded)
+            static async UniTask UnloadSingleCoreAsync(Scene scene, AsyncOperation operation, CancellationToken cancellationToken)
             {
-                throw new InvalidOperationException($"Failed to unload scene {scene.name}.");
+                // An unload cannot be canceled once started.
+                await operation.ToUniTask();
+                if (scene.isLoaded)
+                {
+                    throw new InvalidOperationException($"Failed to unload scene {scene.name}.");
+                }
+                cancellationToken.ThrowIfCancellationRequested();
             }
-            cancellationToken.ThrowIfCancellationRequested();
         }
 
         #endregion
