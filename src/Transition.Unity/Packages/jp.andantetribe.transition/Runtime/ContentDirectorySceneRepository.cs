@@ -93,7 +93,7 @@ namespace Transition
             {
                 if (Array.IndexOf(nextScenes, currentScenes[i]) < 0)
                 {
-                    var remaining = new ArraySegment<LoadableSceneId>(currentScenes, i, currentScenes.Length - i);
+                    var remaining = currentScenes.AsSpan(i);
                     return UnloadCoreAsync(remaining, nextScenes, cancellationToken);
                 }
             }
@@ -254,29 +254,43 @@ namespace Transition
         #region UnloadImplementation
 
         private static UniTask UnloadCoreAsync(
-            ArraySegment<LoadableSceneId> remaining, LoadableSceneId[] next, CancellationToken cancellationToken)
+            ReadOnlySpan<LoadableSceneId> remaining, LoadableSceneId[] next, CancellationToken cancellationToken)
         {
-            var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Count);
+            var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Length);
             var taskCount = 0;
             try
             {
-                tasks[taskCount] = UnloadSingleAsync(remaining[0], cancellationToken);
-                taskCount++;
-                foreach (var id in remaining.Slice(1))
+                for (var i = remaining.Length - 1; i > 0; i--)
                 {
+                    var id = remaining[i];
                     if (Array.IndexOf(next, id) < 0)
                     {
                         tasks[taskCount] = UnloadSingleAsync(id, cancellationToken);
                         taskCount++;
                     }
                 }
+                tasks[taskCount] = UnloadSingleAsync(remaining[0], cancellationToken);
+                taskCount++;
             }
             catch (Exception ex)
             {
-                return AwaitAllAsync(tasks, taskCount, ex);
+                return AwaitUnloadsAsync(tasks, taskCount, ex);
             }
 
-            return AwaitAllAsync(tasks, taskCount);
+            return AwaitUnloadsAsync(tasks, taskCount);
+
+            static async UniTask AwaitUnloadsAsync(UniTask[] tasks, int taskCount, Exception? startError = null)
+            {
+                try
+                {
+                    await AwaitAllAsync(tasks.AsMemory(0, taskCount), startError);
+                }
+                finally
+                {
+                    Array.Clear(tasks, 0, taskCount);
+                    ArrayPool<UniTask>.Shared.Return(tasks);
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -306,19 +320,6 @@ namespace Transition
         }
 
         #endregion
-
-        private static async UniTask AwaitAllAsync(UniTask[] tasks, int taskCount, Exception? startError = null)
-        {
-            try
-            {
-                await AwaitAllAsync(tasks.AsMemory(0, taskCount), startError);
-            }
-            finally
-            {
-                Array.Clear(tasks, 0, taskCount);
-                ArrayPool<UniTask>.Shared.Return(tasks);
-            }
-        }
 
         private static async UniTask AwaitAllAsync(ReadOnlyMemory<UniTask> tasks, Exception? priorError)
         {
