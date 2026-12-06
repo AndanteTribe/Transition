@@ -3,6 +3,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -62,7 +63,7 @@ namespace Transition
             {
                 if (ShouldLoadScene(currentScenes, nextScenes[i]))
                 {
-                    var remainingNextScenes = new ArraySegment<LoadableSceneId>(nextScenes, i, nextScenes.Length - i);
+                    var remainingNextScenes = nextScenes.AsMemory(i);
                     return LoadCoreAsync(currentScenes, remainingNextScenes, cancellationToken);
                 }
             }
@@ -117,7 +118,8 @@ namespace Transition
                 ContentDirectorySceneRepository<TSceneKind, TPopupKind> repository,
                 CancellationToken cancellationToken)
             {
-                var scene = await LoadSingleAsync(id, cancellationToken);
+                var operation = SceneManager.LoadSceneAsync(id, new LoadSceneParameters(LoadSceneMode.Additive));
+                var scene = await LoadSingleAsync(operation, cancellationToken);
                 return new PopupScope(repository, scene);
             }
         }
@@ -129,71 +131,122 @@ namespace Transition
         private static bool ShouldLoadScene(LoadableSceneId[] current, LoadableSceneId scene) =>
             Array.IndexOf(current, scene) < 0 || !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
 
-        private static UniTask LoadCoreAsync(
+        private static async UniTask LoadCoreAsync(
             LoadableSceneId[] current,
-            ArraySegment<LoadableSceneId> next,
+            ReadOnlyMemory<LoadableSceneId> next,
             CancellationToken cancellationToken)
         {
-            var tasks = ArrayPool<UniTask>.Shared.Rent(next.Count);
-            var taskCount = 0;
+            var operations = ArrayPool<AsyncOperation?>.Shared.Rent(next.Length);
+            var tasks = ArrayPool<UniTask>.Shared.Rent(next.Length);
+            var count = 0;
+            var observed = 0;
             try
             {
-                tasks[taskCount] = LoadSingleAsync(next[0], cancellationToken).AsUniTask();
-                taskCount++;
-                for (var i = 1; i < next.Count; i++)
+                var parameters = new LoadSceneParameters(LoadSceneMode.Additive);
+                var first = SceneManager.LoadSceneAsync(next.Span[0], parameters);
+                var firstTask = LoadSingleAsync(first, cancellationToken).AsUniTask();
+                operations[count] = first;
+                tasks[count++] = firstTask;
+                for (var i = 1; i < next.Length; i++)
                 {
-                    var scene = next[i];
-                    if (ShouldLoadScene(current, scene))
+                    var scene = next.Span[i];
+                    if (ShouldLoadScene(current, next.Span[i]))
                     {
-                        tasks[taskCount] = LoadSingleAsync(scene, cancellationToken).AsUniTask();
-                        taskCount++;
+                        var operation = SceneManager.LoadSceneAsync(scene, parameters);
+                        var task = LoadSingleAsync(operation, cancellationToken).AsUniTask();
+                        operations[count] = operation;
+                        tasks[count++] = task;
+                        operation.allowSceneActivation = false;
+                    }
+                }
+
+                if (count < operations.Length)
+                {
+                    operations[count] = null;
+                }
+
+                // A canceled load waits for its cleanup unload. Open the gates on the Unity thread
+                // so that unload isn't queued behind a scene still waiting for activation.
+                using var registration = cancellationToken.CanBeCanceled
+                    ? cancellationToken.UnsafeRegister(static state =>
+                        ReleaseActivations((AsyncOperation?[])state!), operations)
+                    : default;
+                while (observed < count)
+                {
+                    await tasks[observed++];
+                    if (observed < count)
+                    {
+                        operations[observed]!.allowSceneActivation = true;
                     }
                 }
             }
             catch (Exception ex)
             {
-                return AwaitAllAsync(tasks, taskCount, ex);
+                ReleaseActivations(new ReadOnlyMemory<AsyncOperation?>(operations, observed, count - observed));
+                await AwaitAllAsync(tasks.AsMemory(observed, count - observed), ex);
+            }
+            finally
+            {
+                Array.Clear(operations, 0, count);
+                ArrayPool<AsyncOperation?>.Shared.Return(operations);
+                Array.Clear(tasks, 0, count);
+                ArrayPool<UniTask>.Shared.Return(tasks);
             }
 
-            return AwaitAllAsync(tasks, taskCount);
+            static void ReleaseActivations(ReadOnlyMemory<AsyncOperation?> pending)
+            {
+                foreach (var operation in pending.Span)
+                {
+                    if (operation == null)
+                    {
+                        break;
+                    }
+
+                    operation.allowSceneActivation = true;
+                }
+            }
         }
 
-        private static async UniTask<Scene> LoadSingleAsync(LoadableSceneId scene, CancellationToken cancellationToken)
+        private static UniTask<Scene> LoadSingleAsync([NotNull] AsyncOperation? operation, CancellationToken cancellationToken)
         {
-            var operation = SceneManager.LoadSceneAsync(scene, new LoadSceneParameters(LoadSceneMode.Additive));
             if (operation == null)
             {
-                throw new InvalidOperationException($"Failed to load scene {scene}.");
+                throw new InvalidOperationException("Unity did not start the scene load.");
             }
+            return LoadSingleCoreAsync(operation, cancellationToken);
 
-            // Capture this additive instance before yielding; the same scene ID can be opened more than once.
-            var loadedScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
-            try
+            static async UniTask<Scene> LoadSingleCoreAsync(AsyncOperation operation, CancellationToken cancellationToken)
             {
-                await operation.ToUniTask(cancellationToken: cancellationToken);
-            }
-            catch (Exception loadError)
-            {
+                // Capture this additive instance before yielding; the same scene ID can be opened more than once.
+                var loadedScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
+                var sceneId = loadedScene.loadableSceneId;
                 try
                 {
-                    // Unity scene loads cannot be canceled once started.
-                    await operation.ToUniTask();
-                    await UnloadSingleAsync(loadedScene, CancellationToken.None);
+                    await operation.ToUniTask(cancellationToken: cancellationToken);
                 }
-                catch (Exception cleanupError)
+                catch (Exception loadError)
                 {
-                    throw new AggregateException(loadError, cleanupError);
+                    try
+                    {
+                        // Unity scene loads cannot be canceled once started.
+                        await operation.ToUniTask();
+                        await UnloadSingleAsync(loadedScene, CancellationToken.None);
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        throw new AggregateException(loadError, cleanupError);
+                    }
+
+                    throw;
                 }
 
-                throw;
-            }
+                if (!loadedScene.isLoaded)
+                {
+                    throw new InvalidOperationException($"Failed to load scene {sceneId}.");
+                }
 
-            if (!loadedScene.isLoaded)
-            {
-                throw new InvalidOperationException($"Failed to load scene {scene}.");
+                return loadedScene;
             }
-
-            return loadedScene;
         }
 
         #endregion
@@ -256,36 +309,40 @@ namespace Transition
 
         private static async UniTask AwaitAllAsync(UniTask[] tasks, int taskCount, Exception? startError = null)
         {
-            List<Exception>? errors = null;
             try
             {
-                for (var i = 0; i < taskCount; i++)
-                {
-                    try
-                    {
-                        await tasks[i];
-                    }
-                    catch (Exception ex)
-                    {
-                        (errors ??= new List<Exception>()).Add(ex);
-                    }
-                }
+                await AwaitAllAsync(tasks.AsMemory(0, taskCount), startError);
             }
             finally
             {
                 Array.Clear(tasks, 0, taskCount);
                 ArrayPool<UniTask>.Shared.Return(tasks);
             }
+        }
 
-            if (startError != null)
+        private static async UniTask AwaitAllAsync(ReadOnlyMemory<UniTask> tasks, Exception? priorError)
+        {
+            List<Exception>? errors = null;
+            for (var i = 0; i < tasks.Length; i++)
+            {
+                try
+                {
+                    await tasks.Span[i];
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= new List<Exception>()).Add(ex);
+                }
+            }
+
+            if (priorError != null)
             {
                 if (errors == null)
                 {
-                    ExceptionDispatchInfo.Capture(startError).Throw();
+                    ExceptionDispatchInfo.Capture(priorError).Throw();
                 }
-                errors.Add(startError);
+                errors.Insert(0, priorError);
             }
-
             if (errors == null)
             {
                 return;
