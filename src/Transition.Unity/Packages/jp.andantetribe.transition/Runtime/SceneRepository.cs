@@ -18,15 +18,13 @@ namespace Transition
     public abstract class SceneRepository<TSceneKind, TPopupKind> : ScriptableObject
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
-        public abstract UniTask LoadAsync(
-            TSceneKind current,
-            TSceneKind next,
-            CancellationToken cancellationToken = default);
+        public abstract UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default);
 
-        public abstract UniTask UnloadAsync(
-            TSceneKind current,
-            TSceneKind next,
-            CancellationToken cancellationToken = default);
+        public abstract UniTask LoadAsync(TSceneKind current, TSceneKind next, CancellationToken cancellationToken = default);
+
+        public abstract UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default);
+
+        public abstract UniTask UnloadAsync(TSceneKind current, TSceneKind next, CancellationToken cancellationToken = default);
 
         public abstract UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default);
     }

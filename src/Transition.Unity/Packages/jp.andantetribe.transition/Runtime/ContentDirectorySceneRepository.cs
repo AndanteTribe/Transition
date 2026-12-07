@@ -27,7 +27,7 @@ namespace Transition
             {
                 return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
             }
-            return UniTask.FromException<IUniTaskAsyncDisposable>(new NotSupportedException("Popup loading requires a repository with an explicit popup kind."));
+            throw new NotSupportedException("Popup loading requires a repository with an explicit popup kind.");
         }
     }
 
@@ -47,6 +47,19 @@ namespace Transition
         private Dictionary<TPopupKind, LoadableSceneId> _popups = null!;
 #pragma warning restore UAC1016
 
+        public override UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            if (!_scenes.TryGetValue(next, out var scenes))
+            {
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+            }
+            return scenes.Length == 0 ? UniTask.CompletedTask : LoadCoreAsync(Array.Empty<LoadableSceneId>(), scenes, cancellationToken);
+        }
+
         public override UniTask LoadAsync(
             TSceneKind current,
             TSceneKind next,
@@ -58,11 +71,11 @@ namespace Transition
             }
             if (!_scenes.TryGetValue(current, out var currentScenes))
             {
-                return UniTask.FromException(new ArgumentException($"Current scene {current} is not registered."));
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
             }
             if (!_scenes.TryGetValue(next, out var nextScenes))
             {
-                return UniTask.FromException(new ArgumentException($"Next scene {next} is not registered."));
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
             }
 
             for (var i = 0; i < nextScenes.Length; i++)
@@ -77,6 +90,19 @@ namespace Transition
             return UniTask.CompletedTask;
         }
 
+        public override UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            if (!_scenes.TryGetValue(current, out var scenes))
+            {
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
+            }
+            return scenes.Length == 0 ? UniTask.CompletedTask : UnloadCoreAsync(scenes, Array.Empty<LoadableSceneId>(), cancellationToken);
+        }
+
         public override UniTask UnloadAsync(
             TSceneKind current,
             TSceneKind next,
@@ -88,11 +114,11 @@ namespace Transition
             }
             if (!_scenes.TryGetValue(current, out var currentScenes))
             {
-                return UniTask.FromException(new ArgumentException($"Current scene {current} is not registered."));
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
             }
             if (!_scenes.TryGetValue(next, out var nextScenes))
             {
-                return UniTask.FromException(new ArgumentException($"Next scene {next} is not registered."));
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
             }
 
             for (var i = 0; i < currentScenes.Length; i++)
@@ -115,7 +141,7 @@ namespace Transition
             }
             if (!_popups.TryGetValue(kind, out var id))
             {
-                return UniTask.FromException<IUniTaskAsyncDisposable>(new ArgumentException($"Popup {kind} is not registered.", nameof(kind)));
+                throw new ArgumentException($"Popup {kind} is not registered.", nameof(kind));
             }
             return LoadPopupAsync(id, cancellationToken);
 
