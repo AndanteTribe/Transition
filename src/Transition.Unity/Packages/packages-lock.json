@@ -113,7 +113,7 @@
       "depth": 0,
       "source": "embedded",
       "dependencies": {
-        "jp.andantetribe.unitaskplus": "0.1.0",
+        "jp.andantetribe.unitaskplus": "1.3.0",
         "com.cysharp.unitask": "2.5.10",
         "com.unity.addressables": "1.19.19"
       }
@@ -125,7 +125,7 @@
       "dependencies": {
         "com.cysharp.unitask": "2.5.10"
       },
-      "hash": "44d5d679e562063b86fea24e29a0771a2b5734d6"
+      "hash": "fb245cec19d429ef9711bcafb54d18d5bbd32851"
     },
     "com.unity.modules.accessibility": {
       "version": "1.0.0",

@@ -63,7 +63,7 @@ namespace Transition.Editor
                     {
                         warnings.Add($"{GetKindName(entry)}: Remove element {j}; this scene is already included in the Player's Scene List.");
                     }
-                    firstSceneEntry.TryAdd(guid, i);
+                    _ = firstSceneEntry.TryAdd(guid, i);
                     if (firstIndex.TryAdd(guid, j))
                     {
                         continue;
@@ -116,7 +116,7 @@ namespace Transition.Editor
 
         internal static bool SupportsPopups(Type repositoryType)
         {
-            for (Type? type = repositoryType; type != null; type = type.BaseType)
+            for (var type = repositoryType; type != null; type = type.BaseType)
             {
                 if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ContentDirectorySceneRepository<>))
                 {

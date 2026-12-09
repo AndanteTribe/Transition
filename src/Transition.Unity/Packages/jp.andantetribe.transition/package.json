@@ -10,7 +10,7 @@
   "description": "Scene transition system built on Addressables.",
   "license": "MIT",
   "dependencies": {
-    "jp.andantetribe.unitaskplus": "0.1.0",
+    "jp.andantetribe.unitaskplus": "1.3.0",
     "com.cysharp.unitask": "2.5.10",
     "com.unity.addressables": "1.19.19"
   }

@@ -1,4 +1,4 @@
-﻿#if !NET5_0_OR_GREATER
+#if !NET5_0_OR_GREATER
 #nullable enable
 
 using System.Runtime.CompilerServices;
