@@ -1,3 +1,6 @@
+#if ENABLE_ADDRESSABLE
+#nullable enable
+
 using System;
 using UnityEngine.AddressableAssets;
 #if UNITY_EDITOR
@@ -6,7 +9,9 @@ using UnityEditor;
 
 namespace Transition
 {
-    /// <summary>An Addressables reference that accepts only scene assets.</summary>
+    /// <summary>
+    /// An Addressables reference that accepts only scene assets.
+    /// </summary>
     [Serializable]
     public sealed class AssetReferenceScene : AssetReference
     {
@@ -21,3 +26,5 @@ namespace Transition
 #endif
     }
 }
+
+#endif
