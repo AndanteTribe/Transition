@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.Pool;
@@ -519,6 +520,7 @@ namespace Transition
 
         private sealed class PopupScope : IUniTaskAsyncDisposable
         {
+            [NoAutoStaticsCleanup] // Pooled scopes no longer hold a handle.
             private static PopupScope? s_head;
             private PopupScope? _next;
             private AsyncOperationHandle<SceneInstance>? _handle;

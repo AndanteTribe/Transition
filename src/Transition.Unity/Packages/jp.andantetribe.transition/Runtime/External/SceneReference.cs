@@ -1,4 +1,4 @@
-﻿#if ENABLE_ADDRESSABLE
+#if ENABLE_ADDRESSABLE
 #nullable enable
 
 using System;

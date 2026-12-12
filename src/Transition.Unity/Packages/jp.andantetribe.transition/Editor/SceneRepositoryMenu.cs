@@ -3,17 +3,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
 
 namespace Transition.Editor
 {
-    internal static class SceneRepositoryMenu
+    internal static partial class SceneRepositoryMenu
     {
         private delegate void AddMenuItem(string path, string shortcut, bool isChecked, int priority, Action execute, Func<bool>? validate);
 
-        [InitializeOnLoadMethod]
+        [OnCodeInitializing]
         private static void Initialize()
         {
             if (!Application.isBatchMode)

@@ -3,12 +3,13 @@
 
 using System;
 using Cysharp.Threading.Tasks;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 
 namespace Transition
 {
-    internal static class AsyncOperationHandleExtensions
+    internal static partial class AsyncOperationHandleExtensions
     {
         // The owner releases the handle. This wait only observes its invalidation.
         public static UniTask WaitForReleaseAsync(this AsyncOperationHandle<SceneInstance> handle)
@@ -20,9 +21,11 @@ namespace Transition
             return new UniTask(AsyncOperationHandleReleaseConfiguredSource.Create(handle, out var token), token);
         }
 
-        private sealed class AsyncOperationHandleReleaseConfiguredSource : IUniTaskSource, IPlayerLoopItem, ITaskPoolNode<AsyncOperationHandleReleaseConfiguredSource>
+        private sealed partial class AsyncOperationHandleReleaseConfiguredSource : IUniTaskSource, IPlayerLoopItem, ITaskPoolNode<AsyncOperationHandleReleaseConfiguredSource>
         {
+            [AutoStaticsCleanup]
             private static TaskPool<AsyncOperationHandleReleaseConfiguredSource> s_pool;
+
             private AsyncOperationHandleReleaseConfiguredSource _nextNode = null!;
             private readonly Action<AsyncOperationHandle> _destroyedCallback;
             private UniTaskCompletionSourceCore<AsyncUnit> _core;
