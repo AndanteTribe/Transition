@@ -16,11 +16,14 @@ using static Transition.SceneRepository;
 namespace Transition
 {
     /// <summary>
-    /// A <see cref="SceneRepository{TSceneKind, TPopupKind}"/> that uses a Content Directory.
+    /// Loads scene groups from a Content Directory without popup support.
     /// </summary>
     /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     public abstract class ContentDirectorySceneRepository<TSceneKind> : ContentDirectorySceneRepository<TSceneKind, DefaultPopupKind> where TSceneKind : unmanaged, Enum
     {
+        /// <summary>
+        /// Rejects popup requests because this repository has no popup kind.
+        /// </summary>
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(DefaultPopupKind _, CancellationToken cancellationToken = default)
         {
             return LoadDefaultPopupAsync(cancellationToken);
@@ -28,7 +31,7 @@ namespace Transition
     }
 
     /// <summary>
-    /// A <see cref="SceneRepository{TSceneKind, TPopupKind}"/> that uses a Content Directory.
+    /// Loads scene groups and popups from a Content Directory.
     /// </summary>
     /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     /// <typeparam name="TPopupKind">Popup key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
@@ -43,6 +46,9 @@ namespace Transition
         private Dictionary<TPopupKind, LoadableSceneId> _popups = null!;
 #pragma warning restore UAC1016
 
+        /// <summary>
+        /// Loads any missing scenes in the requested group.
+        /// </summary>
         public override UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default)
         {
             if (!_scenes.TryGetValue(next, out var nextScenes))
@@ -66,6 +72,9 @@ namespace Transition
             return UniTask.CompletedTask;
         }
 
+        /// <summary>
+        /// Validates the current group and loads any missing scenes in the next group.
+        /// </summary>
         public override UniTask LoadAsync(
             TSceneKind current,
             TSceneKind next,
@@ -78,6 +87,9 @@ namespace Transition
             return LoadAsync(next, cancellationToken);
         }
 
+        /// <summary>
+        /// Unloads all scenes in the current group.
+        /// </summary>
         public override UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default)
         {
             if (!_scenes.TryGetValue(current, out var scenes))
@@ -91,6 +103,9 @@ namespace Transition
             return scenes.Length == 0 ? UniTask.CompletedTask : UnloadCoreAsync(scenes, Array.Empty<LoadableSceneId>(), cancellationToken);
         }
 
+        /// <summary>
+        /// Unloads scenes in the current group that the next group does not use.
+        /// </summary>
         public override UniTask UnloadAsync(
             TSceneKind current,
             TSceneKind next,
@@ -121,6 +136,9 @@ namespace Transition
             return UniTask.CompletedTask;
         }
 
+        /// <summary>
+        /// Loads a popup and returns a scope that unloads it on disposal.
+        /// </summary>
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
         {
             if (!_popups.TryGetValue(kind, out var id))

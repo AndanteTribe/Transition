@@ -6,10 +6,15 @@ using UnityEditor;
 
 namespace Transition.Editor
 {
+    /// <summary>
+    /// Validates Content Directory scene repositories.
+    /// </summary>
     public static class ContentDirectorySceneRepositoryValidator
     {
         /// <summary>
-        /// Checks scene and popup registrations.
+        /// Returns warnings for invalid scene and popup registrations.
+        /// </summary>
+        /// <remarks>
         /// Returns a warning for each violation of the following rules:
         /// <list type="number">
         /// <item><description>Each entry must have a scene assigned.</description></item>
@@ -19,7 +24,7 @@ namespace Transition.Editor
         /// <item><description>A scene must not be registered as both a regular scene and a popup.</description></item>
         /// <item><description>A scene must not be registered for more than one popup kind.</description></item>
         /// </list>
-        /// </summary>
+        /// </remarks>
         public static IReadOnlyList<string> Validate<TSceneKind, TPopupKind>(ContentDirectorySceneRepository<TSceneKind, TPopupKind> repository)
             where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
         {

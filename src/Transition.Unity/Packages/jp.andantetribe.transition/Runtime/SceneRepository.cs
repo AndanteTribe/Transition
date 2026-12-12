@@ -9,13 +9,25 @@ using UnityEngine;
 
 namespace Transition
 {
+    /// <summary>
+    /// Provides defaults for scene repositories without popup support.
+    /// </summary>
     public static class SceneRepository
     {
+        /// <summary>
+        /// Placeholder popup kind for repositories without popups.
+        /// </summary>
         public enum DefaultPopupKind : byte
         {
+            /// <summary>
+            /// Represents the absence of a popup.
+            /// </summary>
             Empty
         }
 
+        /// <summary>
+        /// Throws <see cref="NotSupportedException"/> unless the request is already canceled.
+        /// </summary>
         public static UniTask<IUniTaskAsyncDisposable> LoadDefaultPopupAsync(CancellationToken cancellationToken)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -61,19 +73,40 @@ namespace Transition
         }
     }
 
+    /// <summary>
+    /// Defines how to load and unload scene groups and popups.
+    /// </summary>
     public abstract class SceneRepository<TSceneKind, TPopupKind> : ScriptableObject
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
+        /// <summary>
+        /// Loads any missing scenes in the requested group.
+        /// </summary>
         public abstract UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Loads the next group while keeping the current group loaded.
+        /// </summary>
         public abstract UniTask LoadAsync(TSceneKind current, TSceneKind next, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Unloads all scenes in the current group.
+        /// </summary>
         public abstract UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Unloads scenes in the current group that the next group does not use.
+        /// </summary>
         public abstract UniTask UnloadAsync(TSceneKind current, TSceneKind next, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Loads a popup and returns a scope that unloads it on disposal.
+        /// </summary>
         public abstract UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Unloads newly loaded scenes and rethrows the load error.
+        /// </summary>
         public async UniTask RollbackAsync(TSceneKind? current, TSceneKind next, Exception loadException)
         {
             try
@@ -90,6 +123,9 @@ namespace Transition
             ExceptionDispatchInfo.Capture(loadException).Throw();
         }
 
+        /// <summary>
+        /// Restores the previous scene group and rethrows the unload error.
+        /// </summary>
         public async UniTask RestoreAsync(TSceneKind current, TSceneKind? next, Exception unloadException)
         {
             Exception? restoreError = null;

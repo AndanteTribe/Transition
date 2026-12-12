@@ -25,13 +25,15 @@ namespace Transition
         public TSceneKind? CurrentScene { get; private set; }
 
         /// <summary>
-        /// Initializes a new instance of <see cref="SceneController{TSceneKind, TPopupKind}"/>.
+        /// Creates a controller that uses the specified scene repository.
         /// </summary>
-        /// <param name="repository"></param>
-        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ArgumentNullException"><paramref name="repository"/> is null.</exception>
         public SceneController(SceneRepository<TSceneKind, TPopupKind> repository) =>
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
 
+        /// <summary>
+        /// Switches to the requested scene group, keeping shared scenes loaded.
+        /// </summary>
         public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -77,6 +79,9 @@ namespace Transition
             }
         }
 
+        /// <summary>
+        /// Unloads the current scene group and clears <see cref="CurrentScene"/>.
+        /// </summary>
         public UniTask UnloadAllAsync(CancellationToken cancellationToken)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -108,7 +113,9 @@ namespace Transition
             }
         }
 
-        /// <summary>Reloads System in Single mode. A forced restart cancels earlier requests first.</summary>
+        /// <summary>
+        /// Loads the scene at build index 0 in Single mode. A forced restart cancels earlier requests first.
+        /// </summary>
         public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken)
         {
 #if UNITY_EDITOR

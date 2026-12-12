@@ -8,10 +8,13 @@ using UnityEngine;
 
 namespace Transition.Editor
 {
+    /// <summary>
+    /// Validates Addressables scene repositories.
+    /// </summary>
     public static class AddressableSceneRepositoryValidator
     {
         /// <summary>
-        /// Checks scene and popup registrations.
+        /// Returns warnings for invalid scene and popup registrations.
         /// </summary>
         public static IReadOnlyList<string> Validate<TSceneKind, TPopupKind>(AddressableSceneRepository<TSceneKind, TPopupKind> repository)
             where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum

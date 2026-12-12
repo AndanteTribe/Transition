@@ -7,8 +7,14 @@ using UnityEngine;
 
 namespace Transition
 {
+    /// <summary>
+    /// Registers the scene Content Directory before the Player loads its first scene.
+    /// </summary>
     public static class ContentDirectorySceneRepositoryInitializer
     {
+        /// <summary>
+        /// The name of the scene Content Directory under StreamingAssets.
+        /// </summary>
         public const string DirectoryName = "jp.andantetribe.transition.scenes";
 
 #if !UNITY_EDITOR
