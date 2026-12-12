@@ -144,6 +144,7 @@ namespace Transition
 
         #region LoadImplementation
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool ShouldLoadScene(LoadableSceneId scene) =>
             !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
 

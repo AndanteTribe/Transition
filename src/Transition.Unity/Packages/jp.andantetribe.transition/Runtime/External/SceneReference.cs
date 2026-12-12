@@ -10,11 +10,11 @@ namespace Transition
     internal sealed class SceneReference : IEquatable<SceneReference>
     {
         [SerializeReference]
-        private AssetReferenceScene? _scene;
+        private AssetSceneReference? _scene;
 
         public bool IsAssigned => !string.IsNullOrEmpty(_scene?.AssetGUID);
 
-        public AssetReferenceScene? Scene
+        public AssetSceneReference? Scene
         {
             get => _scene;
             set => _scene = value;

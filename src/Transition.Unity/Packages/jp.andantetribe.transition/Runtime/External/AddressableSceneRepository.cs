@@ -98,7 +98,7 @@ namespace Transition
 
         void ISerializationCallbackReceiver.OnBeforeSerialize()
         {
-            var scenes = new HashSet<AssetReferenceScene>();
+            var scenes = new HashSet<AssetSceneReference>();
             foreach (var group in _scenes.Values)
             {
                 foreach (var registration in group.AsSpan())
@@ -114,7 +114,7 @@ namespace Transition
                 }
             }
 
-            static void ShareScene(HashSet<AssetReferenceScene> scenes, SceneReference? registration)
+            static void ShareScene(HashSet<AssetSceneReference> scenes, SceneReference? registration)
             {
                 if (registration is not { IsAssigned: true, Scene: { } scene })
                 {

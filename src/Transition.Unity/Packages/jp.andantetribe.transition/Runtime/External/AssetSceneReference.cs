@@ -13,16 +13,16 @@ namespace Transition
     /// An Addressables reference that accepts only scene assets not enabled in the active Build Profile's Scene List.
     /// </summary>
     [Serializable]
-    internal sealed class AssetReferenceScene : AssetReference, IEquatable<AssetReferenceScene>
+    internal sealed class AssetSceneReference : AssetReference, IEquatable<AssetSceneReference>
     {
-        public AssetReferenceScene(string guid) : base(guid)
+        public AssetSceneReference(string guid) : base(guid)
         {
         }
 
-        public bool Equals(AssetReferenceScene? other) =>
+        public bool Equals(AssetSceneReference? other) =>
             other is not null && string.Equals(AssetGUID, other.AssetGUID, StringComparison.Ordinal);
 
-        public override bool Equals(object? obj) => obj is AssetReferenceScene other && Equals(other);
+        public override bool Equals(object? obj) => obj is AssetSceneReference other && Equals(other);
 
         public override int GetHashCode() => AssetGUID?.GetHashCode() ?? 0;
 
