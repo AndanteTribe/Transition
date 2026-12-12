@@ -5,6 +5,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -46,7 +47,25 @@ namespace Transition
 
         public override UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Scene loading requires a current scene kind.");
+            if (!TryGetScenes(next, out var nextScenes))
+            {
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+
+            for (var i = 0; i < nextScenes.Length; i++)
+            {
+                if (ShouldLoadScene(nextScenes[i].Scene!))
+                {
+                    var remainingNextScenes = nextScenes.AsMemory(i);
+                    return LoadCoreAsync(remainingNextScenes, cancellationToken);
+                }
+            }
+
+            return UniTask.CompletedTask;
         }
 
         public override UniTask LoadAsync(
@@ -54,12 +73,24 @@ namespace Transition
             TSceneKind next,
             CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Scene loading requires a current scene kind.");
+            if (!TryGetScenes(current, out _))
+            {
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
+            }
+            return LoadAsync(next, cancellationToken);
         }
 
         public override UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Scene unloading requires a current scene kind.");
+            if (!TryGetScenes(current, out var scenes))
+            {
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            return scenes.Length == 0 ? UniTask.CompletedTask : UnloadCoreAsync(scenes, Array.Empty<SceneReference>(), cancellationToken);
         }
 
         public override UniTask UnloadAsync(
@@ -67,13 +98,328 @@ namespace Transition
             TSceneKind next,
             CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Scene unloading requires a current scene kind.");
+            if (!TryGetScenes(current, out var currentScenes))
+            {
+                throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
+            }
+            if (!TryGetScenes(next, out var nextScenes))
+            {
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+
+            for (var i = 0; i < currentScenes.Length; i++)
+            {
+                if (Array.IndexOf(nextScenes, currentScenes[i]) < 0)
+                {
+                    var remaining = currentScenes.AsSpan(i);
+                    return UnloadCoreAsync(remaining, nextScenes, cancellationToken);
+                }
+            }
+
+            return UniTask.CompletedTask;
         }
 
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Popup loading requires a current scene kind.");
+            if (!_popups.TryGetValue(kind, out var reference) || reference is not { IsAssigned: true, Scene: { } id })
+            {
+                throw new ArgumentException($"Popup {kind} is not registered.", nameof(kind));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
+            }
+            return LoadPopupAsync(id, cancellationToken);
+
+            static async UniTask<IUniTaskAsyncDisposable> LoadPopupAsync(
+                AssetSceneReference id,
+                CancellationToken cancellationToken)
+            {
+                // Each popup owns its handle, even when several instances share the same reference.
+                var operation = Addressables.LoadSceneAsync(id, LoadSceneMode.Additive);
+                var instance = await LoadSingleAsync(operation, cancellationToken);
+                if (!instance.Scene.isLoaded)
+                {
+                    var loadError = new InvalidOperationException($"Failed to load scene {operation.DebugName}.");
+                    try
+                    {
+                        Addressables.Release(operation);
+                        await operation.WaitForReleaseAsync();
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        throw new AggregateException(loadError, cleanupError);
+                    }
+                    throw loadError;
+                }
+                return PopupScope.Create(operation);
+            }
         }
+
+        private bool TryGetScenes(TSceneKind kind, out SceneReference[] scenes)
+        {
+            return _scenes.TryGetValue(kind, out scenes)
+                   && scenes != null
+                   && Array.TrueForAll(scenes, static reference => reference is { IsAssigned: true });
+        }
+
+        #region LoadImplementation
+
+        // The shared reference rejects another load until its handle is released, even before activation.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool ShouldLoadScene(AssetSceneReference scene) => !scene.IsValid();
+
+        private static async UniTask LoadCoreAsync(
+            ReadOnlyMemory<SceneReference> next,
+            CancellationToken cancellationToken)
+        {
+            var operations = ArrayPool<AsyncOperationHandle<SceneInstance>>.Shared.Rent(next.Length);
+            var count = 0;
+            var observed = 0;
+            List<Exception>? errors = null;
+            try
+            {
+                var first = next.Span[0].Scene!.LoadSceneAsync(LoadSceneMode.Additive);
+                operations[count++] = first;
+                try
+                {
+                    for (var i = 1; i < next.Length; i++)
+                    {
+                        var scene = next.Span[i].Scene!;
+                        if (ShouldLoadScene(scene))
+                        {
+                            var operation = scene.LoadSceneAsync(LoadSceneMode.Additive, activateOnLoad: false);
+                            operations[count++] = operation;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors = new List<Exception> { ex };
+                }
+
+                // The first scene activates on load.
+                try
+                {
+                    var operation = operations[observed++];
+                    var instance = await LoadSingleAsync(operation, CancellationToken.None);
+                    if (!instance.Scene.isLoaded)
+                    {
+                        var error = new InvalidOperationException($"Failed to load scene {operation.DebugName}.");
+                        (errors ??= new List<Exception>()).Add(error);
+                        Addressables.Release(operation);
+                        await operation.WaitForReleaseAsync();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= new List<Exception>()).Add(ex);
+                }
+
+                // Even after a failure, deferred scenes must activate before rollback can unload them.
+                while (observed < count)
+                {
+                    try
+                    {
+                        var operation = operations[observed++];
+                        var instance = await LoadSingleAsync(operation, CancellationToken.None);
+                        await instance.ActivateAsync().ToUniTask();
+                        if (!instance.Scene.isLoaded)
+                        {
+                            var error = new InvalidOperationException($"Failed to load scene {operation.DebugName}.");
+                            (errors ??= new List<Exception>()).Add(error);
+                            Addressables.Release(operation);
+                            await operation.WaitForReleaseAsync();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        (errors ??= new List<Exception>()).Add(ex);
+                    }
+                }
+            }
+            finally
+            {
+                Array.Clear(operations, 0, count);
+                ArrayPool<AsyncOperationHandle<SceneInstance>>.Shared.Return(operations);
+            }
+
+            if (errors != null)
+            {
+                if (errors.Count == 1 || errors.TrueForAll(static error => error is OperationCanceledException))
+                {
+                    ExceptionDispatchInfo.Capture(errors[0]).Throw();
+                }
+                throw new AggregateException(errors);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        private static async UniTask<SceneInstance> LoadSingleAsync(AsyncOperationHandle<SceneInstance> handle, CancellationToken cancellationToken)
+        {
+            try
+            {
+                // UniTask 2.5.11 otherwise pools a canceled source while its Completed callback is still attached.
+                var instance = await handle.ToUniTask(cancelImmediately: true, cancellationToken: cancellationToken);
+                if (!instance.Scene.IsValid())
+                {
+                    throw new InvalidOperationException($"Failed to load scene {handle.DebugName}.");
+                }
+                return instance;
+            }
+            catch (Exception loadError) when (handle.IsValid())
+            {
+                try
+                {
+                    try
+                    {
+                        // Cancellation stops the wait, not the issued load.
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            await handle.ToUniTask();
+                        }
+                    }
+                    finally
+                    {
+                        if (handle.Status == AsyncOperationStatus.Failed || !handle.Result.Scene.IsValid())
+                        {
+                            Addressables.Release(handle);
+                            await handle.WaitForReleaseAsync();
+                        }
+                        else
+                        {
+                            // Deferred scenes remain with the caller for activation before rollback.
+                            await UnloadSingleAsync(handle, CancellationToken.None);
+                        }
+                    }
+                }
+                catch (Exception cleanupError)
+                {
+                    throw new AggregateException(loadError, cleanupError);
+                }
+                throw;
+            }
+        }
+
+        #endregion
+
+        #region UnloadImplementation
+
+        private static UniTask UnloadCoreAsync(
+            ReadOnlySpan<SceneReference> remaining, SceneReference[] next, CancellationToken cancellationToken)
+        {
+            var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Length);
+            var taskCount = 0;
+            try
+            {
+                for (var i = remaining.Length - 1; i > 0; i--)
+                {
+                    var id = remaining[i];
+                    if (Array.IndexOf(next, id) < 0)
+                    {
+                        tasks[taskCount] = UnloadSingleAsync(id, cancellationToken);
+                        taskCount++;
+                    }
+                }
+                tasks[taskCount] = UnloadSingleAsync(remaining[0], cancellationToken);
+                taskCount++;
+            }
+            catch (Exception ex)
+            {
+                return AwaitUnloadsAsync(tasks, taskCount, ex);
+            }
+
+            return AwaitUnloadsAsync(tasks, taskCount);
+
+            static async UniTask AwaitUnloadsAsync(UniTask[] tasks, int taskCount, Exception? startError = null)
+            {
+                try
+                {
+                    await AwaitAllAsync(tasks.AsMemory(0, taskCount), startError);
+                }
+                finally
+                {
+                    Array.Clear(tasks, 0, taskCount);
+                    ArrayPool<UniTask>.Shared.Return(tasks);
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static UniTask UnloadSingleAsync(SceneReference reference, CancellationToken cancellationToken) =>
+            UnloadSingleAsync(reference.Scene!.OperationHandle, cancellationToken);
+
+        private static UniTask UnloadSingleAsync(AsyncOperationHandle operation, CancellationToken cancellationToken)
+        {
+            if (!operation.IsValid() || operation.Status != AsyncOperationStatus.Succeeded)
+            {
+                return UniTask.CompletedTask;
+            }
+
+            var handle = operation.Convert<SceneInstance>();
+            var scene = handle.Result.Scene;
+            if (!scene.isLoaded)
+            {
+                return UniTask.CompletedTask;
+            }
+
+            AsyncOperationHandle<SceneInstance> unload;
+            try
+            {
+                unload = Addressables.UnloadSceneAsync(handle, autoReleaseHandle: false);
+            }
+            catch (Exception ex)
+            {
+                return UniTask.FromException(ex);
+            }
+
+            if (!unload.IsValid())
+            {
+                return UniTask.FromException(new InvalidOperationException($"Failed to unload scene {scene.name}."));
+            }
+            return UnloadSingleCoreAsync(scene, handle, unload, cancellationToken);
+
+            static async UniTask UnloadSingleCoreAsync(
+                Scene scene,
+                AsyncOperationHandle<SceneInstance> handle,
+                AsyncOperationHandle<SceneInstance> unload,
+                CancellationToken cancellationToken)
+            {
+                try
+                {
+                    // An unload cannot be canceled once started.
+                    await unload.ToUniTask();
+                }
+                catch (Exception unloadError)
+                {
+                    try
+                    {
+                        Addressables.Release(unload);
+                        await unload.WaitForReleaseAsync();
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        throw new AggregateException(unloadError, cleanupError);
+                    }
+                    throw;
+                }
+                Addressables.Release(unload);
+                if (scene.isLoaded)
+                {
+                    throw new InvalidOperationException($"Failed to unload scene {scene.name}.");
+                }
+
+                // The provider releases the load handle. Other references can still prevent a reload.
+                await handle.WaitForReleaseAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
+        #endregion
 
         private sealed class PopupScope : IUniTaskAsyncDisposable
         {
@@ -92,7 +438,14 @@ namespace Transition
 
             public UniTask DisposeAsync()
             {
-                throw new NotImplementedException();
+                if (_handle is not { } handle)
+                {
+                    return default;
+                }
+                _handle = null;
+                _next = s_head;
+                s_head = this;
+                return UnloadSingleAsync(handle, CancellationToken.None);
             }
         }
 
