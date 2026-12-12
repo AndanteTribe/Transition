@@ -8,12 +8,12 @@ on:
       - main
     paths:
       - src/**
+      - .github/workflows/unity-test.yml
   workflow_dispatch: {}
 
 permissions:
   contents: read
   checks: write
-  pull-requests: write
 
 jobs:
   test:
@@ -48,8 +48,8 @@ jobs:
           projectPath: src/Transition.Unity
           githubToken: ${{ secrets.GITHUB_TOKEN }}
           unityVersion: auto
-          testMode: playMode
-          coverageOptions: 'generateHtmlReport;generateAdditionalReports;assemblyFilters:+Transition,-Transition.Tests'
+          testMode: all
+          coverageOptions: 'generateHtmlReport;generateAdditionalReports;dontClear;assemblyFilters:+Transition,+Transition.Editor'
       - name: Upload test results
         # ghasec-ignore: unpinned-action
         uses: AndanteTribe/Actions/actions/upload-artifact@main # zizmor: ignore[unpinned-uses] repository-local action reference is intentionally tracked on @main
@@ -67,7 +67,10 @@ jobs:
           path: ${{ steps.tests.outputs.coveragePath }}
           retention-days: 2
       - name: Upload Coverage Report
+        if: always()
+        env:
+          COVERAGE_PATH: ${{ steps.tests.outputs.coveragePath }}
         run: |
           while IFS= read -r file; do
-            cat "$file" >> $GITHUB_STEP_SUMMARY
-          done < <(find "${{ steps.tests.outputs.coveragePath }}" -name "Summary.md" 2>/dev/null)
+            cat "$file" >> "$GITHUB_STEP_SUMMARY"
+          done < <(find "$COVERAGE_PATH" -name "Summary.md" 2>/dev/null)
