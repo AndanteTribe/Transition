@@ -1,5 +1,6 @@
 # Transition
 [![unity-meta-check](https://github.com/AndanteTribe/Transition/actions/workflows/unity-meta-check.yml/badge.svg)](https://github.com/AndanteTribe/Transition/actions/workflows/unity-meta-check.yml)
+[![unity-test](https://github.com/AndanteTribe/Transition/actions/workflows/unity-test.yml/badge.svg)](https://github.com/AndanteTribe/Transition/actions/workflows/unity-test.yml)
 [![Releases](https://img.shields.io/github/release/AndanteTribe/Transition.svg)](https://github.com/AndanteTribe/Transition/releases)
 [![GitHub license](https://img.shields.io/github/license/AndanteTribe/Transition.svg)](./LICENSE)
 [![openupm](https://img.shields.io/npm/v/jp.andantetribe.transition?label=openupm&registry_uri=https://package.openupm.com)](https://openupm.com/packages/jp.andantetribe.transition/)
@@ -7,80 +8,131 @@
 [English](README.md) | 日本語
 
 ## 概要
-**Transition** は、Unity Addressables を基盤としたシーン遷移システムです。
+**Transition** は、Content Directory と Addressables に対応した Unity 向けのシーン遷移ライブラリです。
 
-ビットフラグ列挙型を使って複数シーンを同時管理します。`SceneControllerCore<TEnum>` は、現在アクティブなシーンセットと目標のシーンセットを比較し、不足しているシーンを自動でロード、不要になったシーンを自動でアンロードします。これらを `LoadAsync` の1回の呼び出しで実行します。
+Inspector でシーンの組み合わせを登録し、`SceneController.LoadAsync` に列挙型の値を1つ指定するだけで、複数のシーンをまとめて切り替えられます。遷移元と遷移先で共有するシーンを残したまま、新たに必要なシーンを加算ロードし、不要になったシーンをアンロードします。
 
 ## 要件
-- Unity 2021.3 以上
-- [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 1.19.19 以上
+- Unity 6000.6 以上
 - [UniTask](https://github.com/Cysharp/UniTask) 2.5.10 以上
+- [UniTaskPlus](https://github.com/AndanteTribe/UniTaskPlus) 1.3.0 以上
+- （オプション）`AddressableSceneRepository` を使用する場合は [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 5.0.0 以上
 
 ## インストール
-`Window > Package Manager` からPackage Managerウィンドウを開き、`[+] > Add package from git URL` を選択して以下のURLを入力します。
+`Window > Package Manager` から Package Manager ウィンドウを開き、`[+] > Add package from git URL` を選択して以下の URL を入力します。
 
 ```
 https://github.com/AndanteTribe/Transition.git?path=src/Transition.Unity/Packages/jp.andantetribe.transition
 ```
 
-## セットアップ
-
-Unity が最初に起動するシーン（`File > Build Settings` で設定）は **必ず `"System"` という名前にしてください**。この名前は `RestartAsync` が初期シーンをリロードする際に内部で使用されます。
-
 ## クイックスタート
 
+Assembly Definition を使う場合は、ゲーム側のアセンブリから `Transition` と `UniTask` を参照してください。
+
+### 1. シーンのロード方法を選ぶ
+
+| Repository | 用途と設定 |
+| --- | --- |
+| `ContentDirectorySceneRepository` | シーンを Player に同梱する場合に使います。Transition が登録したシーンから Content Directory をビルドし、`StreamingAssets` に含めて起動時に自動登録します。 |
+| `AddressableSceneRepository` | Addressables でシーンを管理する場合に使います。対象シーンを Addressable に設定し、通常どおり Addressables のコンテンツをビルドします。 |
+
+ランタイム用のアセンブリに `GameSceneRepository.cs` を作成します。Addressables を使う場合は、アセットを作成する前に、継承元を `ContentDirectorySceneRepository` から `AddressableSceneRepository` に変更してください。
+
 ```csharp
-using System;
+using Transition;
+
+public enum SceneKind { Title, Game }
+public enum PopupKind { Notice }
+
+public sealed class GameSceneRepository
+    : ContentDirectorySceneRepository<SceneKind, PopupKind>
+{
+}
+```
+
+`SceneKind` の各値が1つのシーングループに対応します。Unity が辞書をシリアライズできるように、どちらの列挙型も基底型には 32 ビット以下の整数型を使ってください。
+
+### 2. Inspector でシーンを登録する
+
+1. 起動用の `Bootstrap.unity` と下表の5つのシーンを作成します。Hierarchy で遷移を確認するだけなら空のシーンで構いません。この例では **File > Build Profiles > Scene List** で `Bootstrap` だけを有効にして、ビルドインデックス `0` にします。
+2. Project ウィンドウを右クリックし、**Create > Transition > Game Scene Repository** を選択します。トップレベルに定義した具象クラスには作成メニューが自動で追加されます。`[CreateAssetMenu]` を指定した場合は、その設定が優先されます。
+3. 作成したアセットを選択します。**Scenes** の **+** でキーを追加し、**Array** を展開して下表の順にシーンアセットをドラッグ＆ドロップします。**Popups** にはキーごとに1つのシーンを割り当てます。
+
+| フィールド | キー | シーンアセット（有効化順） |
+| --- | --- | --- |
+| Scenes | `Title` | `Shared.unity`, `Title.unity` |
+| Scenes | `Game` | `Shared.unity`, `Map.unity`, `HUD.unity` |
+| Popups | `Notice` | `Notice.unity` |
+
+両グループの `Shared.unity` には**同じアセット**を指定します。参照が未設定またはリンク切れの場合、Scene List で有効なシーンを登録した場合、同じグループ内でシーンが重複した場合は、Inspector に警告が表示されます。ポップアップには、通常シーンや他のポップアップと重複しない専用のシーンを使ってください。
+
+Editor スクリプトからも、`Transition.Editor` 名前空間の `ContentDirectorySceneRepositoryValidator.Validate(repository)` または `AddressableSceneRepositoryValidator.Validate(repository)` で同じ警告を取得できます。
+
+### 3. シーンを切り替える
+
+`GameFlow.cs` を作成して `Bootstrap` 内の GameObject にアタッチし、**Repository** に先ほどのアセットを割り当てます。
+
+```csharp
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Transition;
 using UnityEngine;
 
-// シーンをビットフラグ列挙型（基底型はint）として定義します。
-[Flags]
-public enum SceneName : int
+public sealed class GameFlow : MonoBehaviour
 {
-    None  = 0,
-    Title = 1 << 0,
-    Game  = 1 << 1,
-    HUD   = 1 << 2,
-}
+    [SerializeField] private GameSceneRepository _repository = null!;
+    private SceneController<SceneKind, PopupKind> _controller = null!;
 
-public class GameManager : MonoBehaviour
-{
-    private readonly SceneControllerCore<SceneName> _controller = new();
-
-    private async UniTaskVoid Start()
+    private void Start()
     {
-        // Game シーンと HUD シーンを加算的にロードします。
-        // 目標セットに含まれていて未ロードのシーンはロードされ、
-        // 目標セットに含まれていない現在のシーンはアンロードされます。
-        await _controller.LoadAsync(SceneName.Game | SceneName.HUD, progress: null, destroyCancellationToken);
+        _controller = new SceneController<SceneKind, PopupKind>(_repository);
+        _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
+    }
 
-        // Title シーンへ遷移します（Game と HUD をアンロードし、Title をロード）。
-        await _controller.LoadAsync(SceneName.Title, progress: null, destroyCancellationToken);
+    [ContextMenu("Start Game")]
+    private void StartGame() => StartGameAsync(destroyCancellationToken).Forget();
 
-        // 現在アクティブなすべてのシーンをアンロードします。
-        await _controller.UnloadAllAsync(progress: null, destroyCancellationToken);
+    private async UniTask StartGameAsync(CancellationToken cancellationToken)
+    {
+        await _controller.LoadAsync(SceneKind.Game, cancellationToken);
 
-        // リスタート：すべてのシーンをアンロードし、System シーンをリロードします。
-        await _controller.RestartAsync(progress: null, forceImmediate: false, destroyCancellationToken);
+        await using var notice = await _repository.LoadAsync(PopupKind.Notice, cancellationToken);
+        await UniTask.Delay(2000, cancellationToken: cancellationToken);
     }
 }
 ```
 
-## API
+`Bootstrap` を開いて Play Mode に入ります。Hierarchy に `Shared` と `Title` が表示されたら、`GameFlow` コンポーネントのコンテキストメニューから **Start Game** を選びます。`Shared` はそのまま残り、`Title` が `Map` と `HUD` に切り替わります。続いてポップアップの `Notice` が開き、2秒後に閉じます。
 
-### `SceneControllerCore<TEnum>`
+### ポップアップ
 
-`TEnum` は基底型が `int` のビットフラグ列挙型である必要があります。
+ポップアップは Repository から直接開きます。呼び出しごとに1つのインスタンスを管理する `IUniTaskAsyncDisposable` が返るため、同じポップアップを複数開いて個別に閉じられます。`await using` を使うと、キャンセル時も含めてスコープを抜けるときに `DisposeAsync()` が呼ばれます。ポップアップの開閉で `CurrentScene` は変わりません。
 
-| メンバー | 説明 |
-|---------|------|
-| `CurrentScene` | 現在アクティブなシーンフラグを取得します。 |
-| `LoadAsync(TEnum sceneName, IProgress<float>? progress, CancellationToken cancellationToken)` | 指定フラグで表されるすべてのシーンをロードし、セットに含まれないシーンをアンロードします。 |
-| `UnloadAllAsync(IProgress<float>? progress, CancellationToken cancellationToken)` | 現在アクティブなすべてのシーンをアンロードします。 |
-| `RestartAsync(IProgress<float>? progress, bool forceImmediate, CancellationToken cancellationToken)` | すべてのシーンをアンロードし、System シーンをリロードします。`forceImmediate` が `true` の場合、セマフォによる同期をスキップします。 |
+**ポップアップを使わない場合**は、`ContentDirectorySceneRepository<SceneKind>` または `AddressableSceneRepository<SceneKind>` を継承し、`SceneController<SceneKind, SceneRepository.DefaultPopupKind>` を使います。`PopupKind` の定義とポップアップの処理は不要で、Inspector の **Popups** も非表示になります。
+
+## SceneController API
+
+通常のシーン遷移は1つの `SceneController<TSceneKind, TPopupKind>` で管理します。Controller は要求を1件ずつ処理します。グループ内では複数シーンのロードを並行して進め、新規シーンを登録順に有効化します。API の呼び出しとキャンセルの発火は、どちらも Unity のメインスレッドで行ってください。
+
+| メンバー | 動作 |
+| --- | --- |
+| `CurrentScene` | 最後に遷移が完了したグループのキー（`TSceneKind?`）です。初期値は `null` で、Unity のアクティブシーンとは別に管理されます。 |
+| `LoadAsync(sceneName, cancellationToken)` | 遷移先をロードし、共有シーンを残して遷移元だけで使っていたシーンをアンロードします。 |
+| `UnloadAllAsync(cancellationToken)` | 現在のグループをアンロードし、`CurrentScene` を `null` にします。起動シーンと個別に開いたポップアップは残ります。 |
+| `RestartAsync(forceImmediate, cancellationToken)` | ビルドインデックス `0` のシーンを `LoadSceneMode.Single` でロードし、`CurrentScene` を `null` にします。シーン名は任意です。 |
+
+### キャンセルと復旧
+
+- 遷移が終わるまで有効なトークンを使ってください。遷移元のオブジェクトの `destroyCancellationToken` を渡すと、アンロードでそのオブジェクトが破棄されたときに遷移がキャンセルされます。この例では `GameFlow` を起動シーンの `Bootstrap` に置いています。
+- 遷移に失敗した場合やキャンセルされた場合は、開始済みの Unity 操作の完了を待ちます。ロード中なら新規シーンをロールバックし、アンロードが始まっていれば元のシーン構成の復元を試みます。破棄済みオブジェクトの実行時の状態までは復元できません。
+- ロードとロールバックが両方失敗した場合は、両方の例外を含む `AggregateException` が返ります。失敗した要求の自動再試行は行わず、待機中の要求は引き続き処理します。
+
+### 再起動
+
+`forceImmediate: true` を指定すると、先行する要求をキャンセルし、後始末が終わってから再起動します。再起動より後に登録された要求は待機します。
+
+再起動を開始できなければ `CurrentScene` を維持します。Editor では、アクティブな Build Profile の Scene List に有効なシーンがない場合、`RestartAsync` は `InvalidOperationException` を投げます。`Single` ロード開始後にキャンセルされた場合は、ロード完了後に `CurrentScene` を `null` にしてからキャンセルを通知します。
 
 ## ライセンス
-このライブラリは、MITライセンスで公開しています。
+
+[MIT](LICENSE)

@@ -1,5 +1,6 @@
 # Transition
 [![unity-meta-check](https://github.com/AndanteTribe/Transition/actions/workflows/unity-meta-check.yml/badge.svg)](https://github.com/AndanteTribe/Transition/actions/workflows/unity-meta-check.yml)
+[![unity-test](https://github.com/AndanteTribe/Transition/actions/workflows/unity-test.yml/badge.svg)](https://github.com/AndanteTribe/Transition/actions/workflows/unity-test.yml)
 [![Releases](https://img.shields.io/github/release/AndanteTribe/Transition.svg)](https://github.com/AndanteTribe/Transition/releases)
 [![GitHub license](https://img.shields.io/github/license/AndanteTribe/Transition.svg)](./LICENSE)
 [![openupm](https://img.shields.io/npm/v/jp.andantetribe.transition?label=openupm&registry_uri=https://package.openupm.com)](https://openupm.com/packages/jp.andantetribe.transition/)
@@ -7,14 +8,15 @@
 English | [日本語](README_JA.md)
 
 ## Overview
-**Transition** is a Unity scene transition system built on Addressables.
+**Transition** is a Unity scene transition library that supports Content Directory and Addressables.
 
-It manages multiple scenes simultaneously using bit-flag enums. `SceneControllerCore<TEnum>` compares the currently active set of scenes with a desired target set and automatically loads any missing scenes while unloading any that are no longer needed — all in a single `LoadAsync` call.
+Define groups of scenes in the Inspector and pass a single enum value to `SceneController.LoadAsync`. The controller loads new scenes additively, keeps shared scenes loaded, and unloads scenes that are no longer needed.
 
 ## Requirements
-- Unity 2021.3 or later
-- [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 1.19.19 or later
+- Unity 6000.6 or later
 - [UniTask](https://github.com/Cysharp/UniTask) 2.5.10 or later
+- [UniTaskPlus](https://github.com/AndanteTribe/UniTaskPlus) 1.3.0 or later
+- (Optional) [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 5.0.0 or later when using `AddressableSceneRepository`
 
 ## Installation
 Open `Window > Package Manager`, select `[+] > Add package from git URL`, and enter the following URL:
@@ -23,64 +25,114 @@ Open `Window > Package Manager`, select `[+] > Add package from git URL`, and en
 https://github.com/AndanteTribe/Transition.git?path=src/Transition.Unity/Packages/jp.andantetribe.transition
 ```
 
-## Setup
-
-The scene that Unity launches first (set via `File > Build Settings`) **must be named `"System"`**. This name is used internally by `RestartAsync` to reload the initial scene.
-
 ## Quick Start
 
+If you use an assembly definition, reference `Transition` and `UniTask` from your gameplay assembly.
+
+### 1. Choose how to load scenes
+
+| Repository | Setup |
+| --- | --- |
+| `ContentDirectorySceneRepository` | For scenes shipped with the Player. Transition builds a Content Directory from the registered scenes, includes it in `StreamingAssets`, and registers it at startup. |
+| `AddressableSceneRepository` | For scenes managed by Addressables. Mark the scenes as Addressable and build the Addressables content as usual. |
+
+Create `GameSceneRepository.cs` in a runtime assembly. For Addressables, replace `ContentDirectorySceneRepository` with `AddressableSceneRepository` before creating the asset.
+
 ```csharp
-using System;
+using Transition;
+
+public enum SceneKind { Title, Game }
+public enum PopupKind { Notice }
+
+public sealed class GameSceneRepository
+    : ContentDirectorySceneRepository<SceneKind, PopupKind>
+{
+}
+```
+
+Each `SceneKind` value identifies a whole group. Use an underlying type of 32 bits or less for both enums so Unity can serialize the dictionaries.
+
+### 2. Assign scenes in the Inspector
+
+1. Create `Bootstrap.unity` and the five scenes in the table below. Empty scenes are enough to follow the transition in the Hierarchy. In **File > Build Profiles > Scene List**, enable only `Bootstrap` for this example and put it at build index `0`.
+2. In the Project window, select **Create > Transition > Game Scene Repository**. Transition adds this menu automatically for concrete, top-level repository classes. If you specify `[CreateAssetMenu]`, Unity uses your menu instead.
+3. Select the new asset. Under **Scenes**, click **+**, choose a key, expand **Array**, and drag in the scene assets in the order shown. Under **Popups**, assign one scene per key.
+
+| Field | Key | Scene assets in activation order |
+| --- | --- | --- |
+| Scenes | `Title` | `Shared.unity`, `Title.unity` |
+| Scenes | `Game` | `Shared.unity`, `Map.unity`, `HUD.unity` |
+| Popups | `Notice` | `Notice.unity` |
+
+Assign the **same** `Shared.unity` asset to both groups. The Inspector warns about missing references, enabled Player scenes, and duplicates within a group. Each popup needs its own scene, separate from regular scenes and other popup keys.
+
+Editor scripts can read the same warnings with `ContentDirectorySceneRepositoryValidator.Validate(repository)` or `AddressableSceneRepositoryValidator.Validate(repository)` in the `Transition.Editor` namespace.
+
+### 3. Run the transition
+
+Create `GameFlow.cs`, attach it to a GameObject in `Bootstrap`, and assign the repository asset to **Repository**.
+
+```csharp
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Transition;
 using UnityEngine;
 
-// Define scenes as a bit-flag enum with int as the underlying type.
-[Flags]
-public enum SceneName : int
+public sealed class GameFlow : MonoBehaviour
 {
-    None  = 0,
-    Title = 1 << 0,
-    Game  = 1 << 1,
-    HUD   = 1 << 2,
-}
+    [SerializeField] private GameSceneRepository _repository = null!;
+    private SceneController<SceneKind, PopupKind> _controller = null!;
 
-public class GameManager : MonoBehaviour
-{
-    private readonly SceneControllerCore<SceneName> _controller = new();
-
-    private async UniTaskVoid Start()
+    private void Start()
     {
-        // Load the Game and HUD scenes additively.
-        // Any scene in the target set that is not yet loaded will be loaded,
-        // and any currently loaded scene not in the target set will be unloaded.
-        await _controller.LoadAsync(SceneName.Game | SceneName.HUD, progress: null, destroyCancellationToken);
+        _controller = new SceneController<SceneKind, PopupKind>(_repository);
+        _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
+    }
 
-        // Transition to the Title scene (unloads Game and HUD, loads Title).
-        await _controller.LoadAsync(SceneName.Title, progress: null, destroyCancellationToken);
+    [ContextMenu("Start Game")]
+    private void StartGame() => StartGameAsync(destroyCancellationToken).Forget();
 
-        // Unload all currently active scenes.
-        await _controller.UnloadAllAsync(progress: null, destroyCancellationToken);
+    private async UniTask StartGameAsync(CancellationToken cancellationToken)
+    {
+        await _controller.LoadAsync(SceneKind.Game, cancellationToken);
 
-        // Restart: unload all scenes and reload the System scene.
-        await _controller.RestartAsync(progress: null, forceImmediate: false, destroyCancellationToken);
+        await using var notice = await _repository.LoadAsync(PopupKind.Notice, cancellationToken);
+        await UniTask.Delay(2000, cancellationToken: cancellationToken);
     }
 }
 ```
 
-## API
+Open `Bootstrap` and enter Play Mode. Once `Shared` and `Title` appear in the Hierarchy, select **Start Game** from the `GameFlow` component's context menu. `Map` and `HUD` replace `Title` while `Shared` stays loaded. The `Notice` popup opens and closes after two seconds.
 
-### `SceneControllerCore<TEnum>`
+### Popups
 
-`TEnum` must be an `int`-backed bit-flag enum.
+Open popups directly through the repository. Each call returns an `IUniTaskAsyncDisposable` for one instance, so you can open the same popup twice and close each independently. `await using` calls `DisposeAsync()` when the scope ends, including on cancellation. Popups do not change `CurrentScene`.
 
-| Member | Description |
-|--------|-------------|
-| `CurrentScene` | Gets the currently active scene flags. |
-| `LoadAsync(TEnum sceneName, IProgress<float>? progress, CancellationToken cancellationToken)` | Loads all scenes represented by the given flags and unloads any scenes not in the set. |
-| `UnloadAllAsync(IProgress<float>? progress, CancellationToken cancellationToken)` | Unloads all currently active scenes. |
-| `RestartAsync(IProgress<float>? progress, bool forceImmediate, CancellationToken cancellationToken)` | Unloads all scenes and reloads the System scene. If `forceImmediate` is `true`, skips semaphore synchronization. |
+**Without popups**, derive from `ContentDirectorySceneRepository<SceneKind>` or `AddressableSceneRepository<SceneKind>` and use `SceneController<SceneKind, SceneRepository.DefaultPopupKind>`. Omit `PopupKind` and the popup code. The Inspector hides **Popups**.
+
+## SceneController API
+
+Use one `SceneController<TSceneKind, TPopupKind>` for regular transitions. It processes requests one at a time. Within a group, loads can overlap and new scenes activate in registration order. Call the API and trigger cancellation on Unity's main thread.
+
+| Member | Behavior |
+| --- | --- |
+| `CurrentScene` | The last successfully loaded group key (`TSceneKind?`). Initially `null`. This is independent of Unity's active scene. |
+| `LoadAsync(sceneName, cancellationToken)` | Loads the target group, keeps shared scenes, then unloads scenes exclusive to the previous group. |
+| `UnloadAllAsync(cancellationToken)` | Unloads the current group and resets `CurrentScene` to `null`. The bootstrap scene and separately opened popups stay loaded. |
+| `RestartAsync(forceImmediate, cancellationToken)` | Loads build index `0` in `LoadSceneMode.Single` and resets `CurrentScene` to `null`. The scene can have any name. |
+
+### Cancellation and recovery
+
+- Choose a token that outlives the transition. A `destroyCancellationToken` from a scene being unloaded cancels the transition when Unity destroys its owner. The example keeps `GameFlow` in `Bootstrap` for this reason.
+- On failure or cancellation, the controller waits for Unity operations already in progress. It rolls back newly loaded scenes or attempts to restore the previous group if unloading has begun. Reloading a destroyed object does not restore its runtime state.
+- If loading and rollback both fail, the caller receives an `AggregateException` containing both errors. The controller does not retry that request. Queued requests can still run.
+
+### Restarting
+
+`forceImmediate: true` cancels earlier controller requests and waits for their cleanup. Requests submitted after the restart stay queued.
+
+If Unity cannot start loading the first scene, `CurrentScene` is preserved. In the Editor, an empty or fully disabled Scene List in the active Build Profile causes `RestartAsync` to throw `InvalidOperationException`. Once the `Single` load starts, cancellation is reported only after the load completes and `CurrentScene` is reset to `null`.
 
 ## License
-This library is released under the MIT license.
+
+[MIT](LICENSE)
