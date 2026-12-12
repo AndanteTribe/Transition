@@ -10,6 +10,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+using UnityEngine.Pool;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 using UnityEngine.SceneManagement;
@@ -39,10 +40,10 @@ namespace Transition
     {
 #pragma warning disable UAC1016
         [SerializeField]
-        private Dictionary<TSceneKind, SceneReference[]> _scenes = null!;
+        private Dictionary<TSceneKind, SceneReference[]>? _scenes;
 
         [SerializeField]
-        private Dictionary<TPopupKind, SceneReference> _popups = null!;
+        private Dictionary<TPopupKind, SceneReference>? _popups;
 #pragma warning restore UAC1016
 
         public override UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default)
@@ -125,7 +126,8 @@ namespace Transition
 
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
         {
-            if (!_popups.TryGetValue(kind, out var reference) || reference is not { IsAssigned: true, Scene: { } id })
+            if (_popups?.TryGetValue(kind, out var reference) is not true
+                || reference is not { IsAssigned: true, Scene: { } id })
             {
                 throw new ArgumentException($"Popup {kind} is not registered.", nameof(kind));
             }
@@ -162,9 +164,12 @@ namespace Transition
 
         private bool TryGetScenes(TSceneKind kind, out SceneReference[] scenes)
         {
-            return _scenes.TryGetValue(kind, out scenes)
-                   && scenes != null
-                   && Array.TrueForAll(scenes, static reference => reference is { IsAssigned: true });
+            if (_scenes?.TryGetValue(kind, out scenes) is not true || scenes == null)
+            {
+                scenes = Array.Empty<SceneReference>();
+                return false;
+            }
+            return Array.TrueForAll(scenes, static reference => reference is { IsAssigned: true });
         }
 
         #region LoadImplementation
@@ -185,22 +190,17 @@ namespace Transition
             {
                 var first = next.Span[0].Scene!.LoadSceneAsync(LoadSceneMode.Additive);
                 operations[count++] = first;
-                try
+                using var _ = ListPool<AssetSceneReference>.Get(out var scenes);
+                for (var i = 1; i < next.Length; i++)
                 {
-                    for (var i = 1; i < next.Length; i++)
+                    var scene = next.Span[i].Scene!;
+                    if (ShouldLoadScene(scene))
                     {
-                        var scene = next.Span[i].Scene!;
-                        if (ShouldLoadScene(scene))
-                        {
-                            var operation = scene.LoadSceneAsync(LoadSceneMode.Additive, activateOnLoad: false);
-                            operations[count++] = operation;
-                        }
+                        scenes.Add(scene);
                     }
                 }
-                catch (Exception ex)
-                {
-                    errors = new List<Exception> { ex };
-                }
+                using var __ = ListPool<AsyncOperationHandle>.Get(out var dependencies);
+                var preloadTask = PreloadDependenciesAsync(scenes, dependencies, cancellationToken);
 
                 // The first scene activates on load.
                 try
@@ -218,6 +218,30 @@ namespace Transition
                 catch (Exception ex)
                 {
                     (errors ??= new List<Exception>()).Add(ex);
+                }
+
+                try
+                {
+                    await preloadTask;
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        foreach (var scene in scenes)
+                        {
+                            var operation = scene.LoadSceneAsync(LoadSceneMode.Additive, activateOnLoad: false);
+                            operations[count++] = operation;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= new List<Exception>()).Add(ex);
+                }
+                finally
+                {
+                    foreach (var dependency in dependencies)
+                    {
+                        Addressables.Release(dependency);
+                    }
                 }
 
                 // Even after a failure, deferred scenes must activate before rollback can unload them.
@@ -257,6 +281,78 @@ namespace Transition
                 throw new AggregateException(errors);
             }
             cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        // A later scene reaching its activation gate first would block earlier loads on Unity's queue.
+        private static async UniTask PreloadDependenciesAsync(
+            IReadOnlyCollection<AssetSceneReference> scenes,
+            IList<AsyncOperationHandle> dependencies,
+            CancellationToken cancellationToken)
+        {
+            if (scenes.Count == 0)
+            {
+                return;
+            }
+
+            List<Exception>? errors = null;
+            var locations = Addressables.LoadResourceLocationsAsync(scenes, Addressables.MergeMode.Union, typeof(SceneInstance));
+            try
+            {
+                var result = await locations.ToUniTask();
+                cancellationToken.ThrowIfCancellationRequested();
+                var manager = Addressables.ResourceManager;
+                for (var i = 0; i < result.Count; i++)
+                {
+                    var location = result[i];
+                    if (!location.HasDependencies)
+                    {
+                        continue;
+                    }
+
+                    // Use SceneProvider's dependency type so the scene acquires the cached operations.
+                    var resources = location.Dependencies;
+                    var provider = manager.GetResourceProvider(null, resources[0]) as ResourceProviderBase;
+                    var type = provider?.SceneDependencyResourceType;
+#if UNITY_EDITOR
+                    if (type == typeof(UnityEditor.SceneAsset))
+                    {
+                        dependencies.Add(manager.CreateGroupOperation<UnityEditor.SceneAsset>(resources));
+                        continue;
+                    }
+#endif
+                    dependencies.Add(type == typeof(UnityEngine.Object)
+                        ? manager.CreateGroupOperation<UnityEngine.Object>(resources)
+                        : manager.CreateGroupOperation<IAssetBundleResource>(resources));
+                }
+            }
+            catch (Exception ex) when (dependencies.Count > 0)
+            {
+                errors = new List<Exception> { ex };
+            }
+            finally
+            {
+                Addressables.Release(locations);
+            }
+
+            for (var i = 0; i < dependencies.Count; i++)
+            {
+                try
+                {
+                    await dependencies[i].ToUniTask();
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= new List<Exception>()).Add(ex);
+                }
+            }
+            if (errors != null)
+            {
+                if (errors.Count == 1)
+                {
+                    ExceptionDispatchInfo.Capture(errors[0]).Throw();
+                }
+                throw new AggregateException(errors);
+            }
         }
 
         private static async UniTask<SceneInstance> LoadSingleAsync(AsyncOperationHandle<SceneInstance> handle, CancellationToken cancellationToken)
@@ -452,14 +548,17 @@ namespace Transition
         void ISerializationCallbackReceiver.OnBeforeSerialize()
         {
             var scenes = new HashSet<AssetSceneReference>();
-            foreach (var group in _scenes.Values)
+            if (_scenes != null)
             {
-                foreach (var registration in group.AsSpan())
+                foreach (var group in _scenes.Values)
                 {
-                    ShareScene(scenes, registration);
+                    foreach (var registration in group.AsSpan())
+                    {
+                        ShareScene(scenes, registration);
+                    }
                 }
             }
-            if (typeof(TPopupKind) != typeof(DefaultPopupKind))
+            if (typeof(TPopupKind) != typeof(DefaultPopupKind) && _popups != null)
             {
                 foreach (var registration in _popups.Values)
                 {
