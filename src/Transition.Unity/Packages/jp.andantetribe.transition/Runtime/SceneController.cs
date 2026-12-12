@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UniTaskPlus;
@@ -18,7 +17,7 @@ namespace Transition
     {
         private readonly SceneRepository<TSceneKind, TPopupKind> _repository;
         private readonly UniTaskSemaphore _semaphore = new(1, 1);
-        private readonly List<CancellationTokenSource> _activeSources = new();
+        private CancellationTokenSource _forceRestartSource = new();
 
         /// <summary>
         /// The last completed scene kind, or null when no scene kind is active.
@@ -33,146 +32,177 @@ namespace Transition
         public SceneController(SceneRepository<TSceneKind, TPopupKind> repository) =>
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
 
-        public async UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken)
+        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var _ = CancellationTokenSourcePool.Rent(cancellationToken, out var source);
-            _activeSources.Add(source);
-            try
+            if (cancellationToken.IsCancellationRequested)
             {
-                var token = source.Token;
-                using var __ = await _semaphore.WaitScopeAsync(token);
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            var poolScope = CancellationTokenSourcePool.Rent(cancellationToken, _forceRestartSource.Token, out var source);
+            return LoadCoreAsync(this, sceneName, poolScope, source.Token);
+
+            static async UniTask LoadCoreAsync(
+                SceneController<TSceneKind, TPopupKind> self,
+                TSceneKind target,
+                CancellationTokenSourcePool.PoolScope poolScope,
+                CancellationToken cancellationToken)
+            {
+                using var _ = poolScope;
+                using var __ = await self._semaphore.WaitScopeAsync(cancellationToken);
 
                 // The repository validates the kinds before starting any Unity operations.
-                var load = CurrentScene is { } from
-                    ? _repository.LoadAsync(from, sceneName, token)
-                    : _repository.LoadAsync(sceneName, token);
+                var load = self.CurrentScene is { } from
+                    ? self._repository.LoadAsync(from, target, cancellationToken)
+                    : self._repository.LoadAsync(target, cancellationToken);
                 try
                 {
                     await load;
                 }
                 catch (Exception loadError)
                 {
-                    await _repository.RollbackAsync(CurrentScene, sceneName, loadError);
+                    await self._repository.RollbackAsync(self.CurrentScene, target, loadError);
                 }
-                if (CurrentScene is { } current)
+                if (self.CurrentScene is { } current)
                 {
                     try
                     {
-                        await _repository.UnloadAsync(current, sceneName, token);
+                        await self._repository.UnloadAsync(current, target, cancellationToken);
                     }
                     catch (Exception unloadError)
                     {
-                        await _repository.RestoreAsync(current, sceneName, unloadError);
+                        await self._repository.RestoreAsync(current, target, unloadError);
                     }
                 }
-                CurrentScene = sceneName;
-            }
-            finally
-            {
-                _activeSources.Remove(source);
+                self.CurrentScene = target;
             }
         }
 
-        public async UniTask UnloadAllAsync(CancellationToken cancellationToken)
+        public UniTask UnloadAllAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var _ = CancellationTokenSourcePool.Rent(cancellationToken, out var source);
-            _activeSources.Add(source);
-            try
+            if (cancellationToken.IsCancellationRequested)
             {
-                var token = source.Token;
-                using var __ = await _semaphore.WaitScopeAsync(token);
-                if (CurrentScene is { } current)
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            var poolScope = CancellationTokenSourcePool.Rent(cancellationToken, _forceRestartSource.Token, out var source);
+            return UnloadAllCoreAsync(this, poolScope, source.Token);
+
+            static async UniTask UnloadAllCoreAsync(
+                SceneController<TSceneKind, TPopupKind> self,
+                CancellationTokenSourcePool.PoolScope poolScope,
+                CancellationToken cancellationToken)
+            {
+                using var _ = poolScope;
+                using var __ = await self._semaphore.WaitScopeAsync(cancellationToken);
+                if (self.CurrentScene is { } current)
                 {
                     try
                     {
-                        await _repository.UnloadAsync(current, token);
+                        await self._repository.UnloadAsync(current, cancellationToken);
                     }
                     catch (Exception unloadError)
                     {
-                        await _repository.RestoreAsync(current, null, unloadError);
+                        await self._repository.RestoreAsync(current, null, unloadError);
                     }
-                    CurrentScene = null;
+                    self.CurrentScene = null;
                 }
-            }
-            finally
-            {
-                _activeSources.Remove(source);
             }
         }
 
         /// <summary>Reloads System in Single mode. A forced restart cancels earlier requests first.</summary>
-        public async UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken)
+        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var _ = CancellationTokenSourcePool.Rent(cancellationToken, out var source);
-            _activeSources.Add(source);
-            try
+#if UNITY_EDITOR
+            if (!Array.Exists(UnityEditor.EditorBuildSettings.scenes, static scene => scene.enabled))
             {
-                var token = source.Token;
-                // Queue the restart before Cancel() can resume user code and enqueue another transition.
-                var wait = _semaphore.WaitScopeAsync(token);
-                List<Exception>? errors = null;
-                if (forceImmediate)
+                throw new InvalidOperationException("Restart requires a scene at build index 0. Enable a scene in the active Build Profile's Scene List.");
+            }
+#endif
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
+            }
+            CancellationTokenSourcePool.PoolScope poolScope;
+            CancellationTokenSource source;
+            UniTaskSemaphore.ScopeAwaitable semaphoreScope;
+            if (forceImmediate)
+            {
+                var nextRestartSource = new CancellationTokenSource();
+                try
                 {
-                    for (var i = _activeSources.Count - 2; i >= 0; i--)
-                    {
-                        // Cancel() can change the list. Only cancel the request immediately before this restart.
-                        if (i + 1 >= _activeSources.Count || _activeSources[i + 1] != source)
-                        {
-                            continue;
-                        }
-                        var earlier = _activeSources[i];
-                        _activeSources.RemoveAt(i);
-                        try
-                        {
-                            earlier.Cancel();
-                        }
-                        catch (Exception ex)
-                        {
-                            (errors ??= new()).Add(ex);
-                        }
-                    }
+                    poolScope = CancellationTokenSourcePool.Rent(cancellationToken, nextRestartSource.Token, out source);
                 }
-                if (errors != null)
+                catch
                 {
+                    nextRestartSource.Dispose();
+                    throw;
+                }
+
+                try
+                {
+                    // Queue the restart before Cancel() can resume user code and enqueue another transition.
+                    semaphoreScope = _semaphore.WaitScopeAsync(source.Token);
+                }
+                catch (Exception ex)
+                {
+                    using var _ = poolScope;
+                    nextRestartSource.Dispose();
+                    return UniTask.FromException(ex);
+                }
+
+                using var forceRestartSource = _forceRestartSource;
+                _forceRestartSource = nextRestartSource;
+                try
+                {
+                    forceRestartSource.Cancel();
+                }
+                catch (AggregateException ex)
+                {
+                    using var _ = poolScope;
                     source.Cancel();
                     try
                     {
-                        // An earlier request may already have released the semaphore to this restart.
-                        using var __ = await wait;
+                        // Cancel() completes a pending wait synchronously; a wait already granted still owns its slot.
+                        using var __ = semaphoreScope.GetAwaiter().GetResult();
                     }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    catch (OperationCanceledException) when (source.IsCancellationRequested)
                     {
                         // The wait was canceled before it acquired the semaphore.
                     }
-                    throw new AggregateException(errors);
-                }
 
-                using var ___ = await wait;
-                // A cancellation callback can cancel this restart after the semaphore has been granted.
-                token.ThrowIfCancellationRequested();
-                if (CurrentScene is { } current)
-                {
-                    try
-                    {
-                        await _repository.UnloadAsync(current, token);
-                    }
-                    catch (Exception unloadError)
-                    {
-                        await _repository.RestoreAsync(current, null, unloadError);
-                    }
-                    CurrentScene = null;
+                    return UniTask.FromException(ex);
                 }
+            }
+            else
+            {
+                poolScope = CancellationTokenSourcePool.Rent(cancellationToken, _forceRestartSource.Token, out source);
+                try
+                {
+                    semaphoreScope = _semaphore.WaitScopeAsync(source.Token);
+                }
+                catch (Exception ex)
+                {
+                    using var _ = poolScope;
+                    return UniTask.FromException(ex);
+                }
+            }
+
+            return RestartCoreAsync(this, poolScope, semaphoreScope, source.Token);
+
+            static async UniTask RestartCoreAsync(
+                SceneController<TSceneKind, TPopupKind> self,
+                CancellationTokenSourcePool.PoolScope poolScope,
+                UniTaskSemaphore.ScopeAwaitable semaphoreScope,
+                CancellationToken cancellationToken)
+            {
+                using var _ = poolScope;
+                using var __ = await semaphoreScope;
+                // A cancellation callback can cancel this restart after the semaphore has been granted.
+                cancellationToken.ThrowIfCancellationRequested();
                 var operation = SceneManager.LoadSceneAsync(0, LoadSceneMode.Single)
                                 ?? throw new InvalidOperationException("Failed to load the default scene.");
                 await operation.ToUniTask();
-                token.ThrowIfCancellationRequested();
-            }
-            finally
-            {
-                _activeSources.Remove(source);
+                self.CurrentScene = null;
+                cancellationToken.ThrowIfCancellationRequested();
             }
         }
     }

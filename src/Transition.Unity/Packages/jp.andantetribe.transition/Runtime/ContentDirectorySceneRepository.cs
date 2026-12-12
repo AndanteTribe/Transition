@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Unity.Loading;
@@ -23,11 +22,7 @@ namespace Transition
     {
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(DefaultPopupKind _, CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
-            }
-            throw new NotSupportedException("Popup loading requires a repository with an explicit popup kind.");
+            return LoadDefaultPopupAsync(cancellationToken);
         }
     }
 
@@ -49,15 +44,25 @@ namespace Transition
 
         public override UniTask LoadAsync(TSceneKind next, CancellationToken cancellationToken = default)
         {
+            if (!_scenes.TryGetValue(next, out var nextScenes))
+            {
+                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+            }
             if (cancellationToken.IsCancellationRequested)
             {
                 return UniTask.FromCanceled(cancellationToken);
             }
-            if (!_scenes.TryGetValue(next, out var scenes))
+
+            for (var i = 0; i < nextScenes.Length; i++)
             {
-                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+                if (ShouldLoadScene(nextScenes[i]))
+                {
+                    var remainingNextScenes = nextScenes.AsMemory(i);
+                    return LoadCoreAsync(remainingNextScenes, cancellationToken);
+                }
             }
-            return scenes.Length == 0 ? UniTask.CompletedTask : LoadCoreAsync(Array.Empty<LoadableSceneId>(), scenes, cancellationToken);
+
+            return UniTask.CompletedTask;
         }
 
         public override UniTask LoadAsync(
@@ -65,40 +70,22 @@ namespace Transition
             TSceneKind next,
             CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UniTask.FromCanceled(cancellationToken);
-            }
-            if (!_scenes.TryGetValue(current, out var currentScenes))
+            if (!_scenes.ContainsKey(current))
             {
                 throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
             }
-            if (!_scenes.TryGetValue(next, out var nextScenes))
-            {
-                throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
-            }
-
-            for (var i = 0; i < nextScenes.Length; i++)
-            {
-                if (ShouldLoadScene(currentScenes, nextScenes[i]))
-                {
-                    var remainingNextScenes = nextScenes.AsMemory(i);
-                    return LoadCoreAsync(currentScenes, remainingNextScenes, cancellationToken);
-                }
-            }
-
-            return UniTask.CompletedTask;
+            return LoadAsync(next, cancellationToken);
         }
 
         public override UniTask UnloadAsync(TSceneKind current, CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UniTask.FromCanceled(cancellationToken);
-            }
             if (!_scenes.TryGetValue(current, out var scenes))
             {
                 throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
             }
             return scenes.Length == 0 ? UniTask.CompletedTask : UnloadCoreAsync(scenes, Array.Empty<LoadableSceneId>(), cancellationToken);
         }
@@ -108,10 +95,6 @@ namespace Transition
             TSceneKind next,
             CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UniTask.FromCanceled(cancellationToken);
-            }
             if (!_scenes.TryGetValue(current, out var currentScenes))
             {
                 throw new ArgumentException($"Current scene {current} is not registered.", nameof(current));
@@ -119,6 +102,10 @@ namespace Transition
             if (!_scenes.TryGetValue(next, out var nextScenes))
             {
                 throw new ArgumentException($"Next scene {next} is not registered.", nameof(next));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled(cancellationToken);
             }
 
             for (var i = 0; i < currentScenes.Length; i++)
@@ -135,13 +122,13 @@ namespace Transition
 
         public override UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind kind, CancellationToken cancellationToken = default)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
-            }
             if (!_popups.TryGetValue(kind, out var id))
             {
                 throw new ArgumentException($"Popup {kind} is not registered.", nameof(kind));
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
             }
             return LoadPopupAsync(id, cancellationToken);
 
@@ -157,11 +144,10 @@ namespace Transition
 
         #region LoadImplementation
 
-        private static bool ShouldLoadScene(LoadableSceneId[] current, LoadableSceneId scene) =>
-            Array.IndexOf(current, scene) < 0 || !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
+        private static bool ShouldLoadScene(LoadableSceneId scene) =>
+            !SceneManager.GetSceneByLoadableSceneId(scene).isLoaded;
 
         private static async UniTask LoadCoreAsync(
-            LoadableSceneId[] current,
             ReadOnlyMemory<LoadableSceneId> next,
             CancellationToken cancellationToken)
         {
@@ -179,7 +165,7 @@ namespace Transition
                 for (var i = 1; i < next.Length; i++)
                 {
                     var scene = next.Span[i];
-                    if (ShouldLoadScene(current, next.Span[i]))
+                    if (ShouldLoadScene(scene))
                     {
                         var operation = SceneManager.LoadSceneAsync(scene, parameters);
                         var task = LoadSingleAsync(operation, cancellationToken).AsUniTask();
@@ -197,16 +183,14 @@ namespace Transition
                 // A canceled load waits for its cleanup unload. Open the gates on the Unity thread
                 // so that unload isn't queued behind a scene still waiting for activation.
                 using var registration = cancellationToken.CanBeCanceled
-                    ? cancellationToken.UnsafeRegister(static state =>
-                        ReleaseActivations((AsyncOperation?[])state!), operations)
+                    ? cancellationToken.UnsafeRegister(static state => ReleaseActivations((AsyncOperation?[])state!), operations)
                     : default;
+                // The first scene activates on load.
+                await tasks[observed++];
                 while (observed < count)
                 {
+                    operations[observed]!.allowSceneActivation = true;
                     await tasks[observed++];
-                    if (observed < count)
-                    {
-                        operations[observed]!.allowSceneActivation = true;
-                    }
                 }
             }
             catch (Exception ex)
@@ -265,7 +249,6 @@ namespace Transition
                     {
                         throw new AggregateException(loadError, cleanupError);
                     }
-
                     throw;
                 }
 
@@ -362,41 +345,6 @@ namespace Transition
         }
 
         #endregion
-
-        private static async UniTask AwaitAllAsync(ReadOnlyMemory<UniTask> tasks, Exception? priorError)
-        {
-            List<Exception>? errors = null;
-            for (var i = 0; i < tasks.Length; i++)
-            {
-                try
-                {
-                    await tasks.Span[i];
-                }
-                catch (Exception ex)
-                {
-                    (errors ??= new List<Exception>()).Add(ex);
-                }
-            }
-
-            if (priorError != null)
-            {
-                if (errors == null)
-                {
-                    ExceptionDispatchInfo.Capture(priorError).Throw();
-                }
-                errors.Insert(0, priorError);
-            }
-            if (errors == null)
-            {
-                return;
-            }
-            if (errors.TrueForAll(static error => error is OperationCanceledException))
-            {
-                ExceptionDispatchInfo.Capture(errors[0]).Throw();
-            }
-
-            throw new AggregateException(errors);
-        }
 
         private sealed class PopupScope : IUniTaskAsyncDisposable
         {

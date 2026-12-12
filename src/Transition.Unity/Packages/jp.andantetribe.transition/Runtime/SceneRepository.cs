@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
@@ -13,6 +14,50 @@ namespace Transition
         public enum DefaultPopupKind : byte
         {
             Empty
+        }
+
+        public static UniTask<IUniTaskAsyncDisposable> LoadDefaultPopupAsync(CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
+            }
+            throw new NotSupportedException("Popup loading requires a repository with an explicit popup kind.");
+        }
+
+        internal static async UniTask AwaitAllAsync(ReadOnlyMemory<UniTask> tasks, Exception? priorError)
+        {
+            List<Exception>? errors = null;
+            for (var i = 0; i < tasks.Length; i++)
+            {
+                try
+                {
+                    await tasks.Span[i];
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= new List<Exception>()).Add(ex);
+                }
+            }
+
+            if (priorError != null)
+            {
+                if (errors == null)
+                {
+                    ExceptionDispatchInfo.Capture(priorError).Throw();
+                }
+                errors.Insert(0, priorError);
+            }
+            if (errors == null)
+            {
+                return;
+            }
+            if (errors.TrueForAll(static error => error is OperationCanceledException))
+            {
+                ExceptionDispatchInfo.Capture(errors[0]).Throw();
+            }
+
+            throw new AggregateException(errors);
         }
     }
 

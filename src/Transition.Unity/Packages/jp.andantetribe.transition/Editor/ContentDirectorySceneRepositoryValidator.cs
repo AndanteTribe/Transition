@@ -10,7 +10,7 @@ namespace Transition.Editor
     public static class ContentDirectorySceneRepositoryValidator
     {
         /// <summary>
-        /// Checks scene registrations and, if the repository supports popups, popup registrations.
+        /// Checks scene and popup registrations.
         /// Returns a warning for each violation of the following rules:
         /// <list type="number">
         /// <item><description>Each entry must have a scene assigned.</description></item>
@@ -74,11 +74,6 @@ namespace Transition.Editor
                 }
             }
 
-            if (!SupportsPopups(repository.targetObject.GetType()))
-            {
-                return warnings;
-            }
-
             var popups = repository.FindProperty("_popups");
             firstIndex.Clear();
             for (var i = 0; i < popups.arraySize; i++)
@@ -112,18 +107,6 @@ namespace Transition.Editor
                 warnings.Add($"Popups {GetKindName(first)} and {GetKindName(entry)} reference the same scene.");
             }
             return warnings;
-        }
-
-        internal static bool SupportsPopups(Type repositoryType)
-        {
-            for (var type = repositoryType; type != null; type = type.BaseType)
-            {
-                if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ContentDirectorySceneRepository<>))
-                {
-                    return false;
-                }
-            }
-            return true;
         }
 
         private static string GetKindName(SerializedProperty entry)

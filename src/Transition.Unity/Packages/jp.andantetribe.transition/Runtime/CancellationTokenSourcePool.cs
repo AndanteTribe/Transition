@@ -1,29 +1,52 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
-using UnityEngine.Pool;
+using Unity.Scripting.LifecycleManagement;
+using UnityEngine;
 
 namespace Transition
 {
-    internal static class CancellationTokenSourcePool
+    internal static partial class CancellationTokenSourcePool
     {
-        private static readonly ObjectPool<CancellationTokenSource> s_pool
-            = new(static () => new CancellationTokenSource(), actionOnDestroy: static cts => cts.Dispose());
+        [NoAutoStaticsCleanup] // Dispose pooled sources before dropping their references.
+        private static readonly Stack<CancellationTokenSource> s_pool = new();
 
-        public static PoolScope Rent(CancellationToken cancellationToken, out CancellationTokenSource result)
+        [OnExitingPlayMode]
+        [ExcludeFromCodeCoverage]
+        private static void DisposePooledSources()
         {
-            var source = s_pool.Get();
+            while (s_pool.TryPop(out var source))
+            {
+                source.Dispose();
+            }
+        }
 
+        public static PoolScope Rent(CancellationToken cancellationToken1, CancellationToken cancellationToken2, out CancellationTokenSource result)
+        {
+            var source = s_pool.TryPop(out var pooled) ? pooled : new CancellationTokenSource();
+            CancellationTokenRegistration registration1 = default;
+            CancellationTokenRegistration registration2 = default;
             try
             {
-                var registration = cancellationToken.UnsafeRegister(static state =>
-                    ((CancellationTokenSource)state!).Cancel(), source);
+                var cancel = new Action<object?>(static state => ((CancellationTokenSource)state!).Cancel());
+                if (cancellationToken1.CanBeCanceled)
+                {
+                    registration1 = cancellationToken1.UnsafeRegister(cancel, source);
+                }
+                if (cancellationToken2.CanBeCanceled)
+                {
+                    registration2 = cancellationToken2.UnsafeRegister(cancel, source);
+                }
                 result = source;
-                return new PoolScope(source, registration);
+                return new PoolScope(source, registration1, registration2);
             }
             catch
             {
+                registration1.Dispose();
+                registration2.Dispose();
                 Return(source);
                 throw;
             }
@@ -36,23 +59,26 @@ namespace Transition
                 cts.Dispose();
                 return;
             }
-            s_pool.Release(cts);
+            s_pool.Push(cts);
         }
 
         public readonly struct PoolScope : IDisposable
         {
             private readonly CancellationTokenSource _source;
-            private readonly CancellationTokenRegistration _registration;
+            private readonly CancellationTokenRegistration _registration1;
+            private readonly CancellationTokenRegistration _registration2;
 
-            internal PoolScope(CancellationTokenSource source, CancellationTokenRegistration registration)
+            internal PoolScope(CancellationTokenSource source, CancellationTokenRegistration registration1, CancellationTokenRegistration registration2)
             {
                 _source = source;
-                _registration = registration;
+                _registration1 = registration1;
+                _registration2 = registration2;
             }
 
             void IDisposable.Dispose()
             {
-                _registration.Dispose();
+                _registration1.Dispose();
+                _registration2.Dispose();
                 Return(_source);
             }
         }

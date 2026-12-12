@@ -7,17 +7,11 @@ using UnityEngine.UIElements;
 namespace Transition.Editor
 {
     [CustomEditor(typeof(ContentDirectorySceneRepository<,>), true)]
-    internal sealed class ContentDirectorySceneRepositoryEditor : UnityEditor.Editor
+    internal sealed class ContentDirectorySceneRepositoryEditor : SceneRepositoryEditor
     {
         public override VisualElement CreateInspectorGUI()
         {
-            var root = new VisualElement();
-            InspectorElement.FillDefaultInspector(root, serializedObject, this);
-            if (!ContentDirectorySceneRepositoryValidator.SupportsPopups(target.GetType()))
-            {
-                var popups = root.Query<PropertyField>().Where(static field => field.bindingPath == "_popups").First();
-                popups?.RemoveFromHierarchy();
-            }
+            var root = base.CreateInspectorGUI();
             var warnings = new VisualElement();
             root.Add(warnings);
             RefreshWarnings(serializedObject, warnings);
