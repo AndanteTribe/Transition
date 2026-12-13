@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UniTaskPlus;
@@ -17,7 +18,11 @@ namespace Transition
         private readonly SceneController<TSceneKind, SceneRepository.DefaultPopupKind> _controller;
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.CurrentScene"/>
-        public TSceneKind? CurrentScene => _controller.CurrentScene;
+        public TSceneKind? CurrentScene
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _controller.CurrentScene;
+        }
 
         /// <summary>
         /// Creates a controller that uses the specified scene repository.
@@ -27,14 +32,17 @@ namespace Transition
             _controller = new(repository);
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.LoadAsync(TSceneKind, CancellationToken)"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken) =>
             _controller.LoadAsync(sceneName, cancellationToken);
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.UnloadAllAsync"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask UnloadAllAsync(CancellationToken cancellationToken) =>
             _controller.UnloadAllAsync(cancellationToken);
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.RestartAsync"/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken) =>
             _controller.RestartAsync(forceImmediate, cancellationToken);
     }
