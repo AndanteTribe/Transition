@@ -270,19 +270,22 @@ namespace Transition.Tests
         }
 
         [UnityTest]
-        public IEnumerator CancelWhileDependenciesLoadDrainsBothBeforeRetry() => CheckDependencyCleanup(true);
+        public IEnumerator CancelWhileDependenciesLoadDrainsBothBeforeRetry() => CheckDependencyCleanup("Map", "HUD", cancel: true);
 
         [UnityTest]
-        public IEnumerator FailedDependencyWaitsForOtherPendingLoadsBeforeRetry() => CheckDependencyCleanup(false);
+        public IEnumerator FailedDependencyWaitsForOtherPendingLoadsBeforeRetry() => CheckDependencyCleanup("Map", "HUD");
 
-        private IEnumerator CheckDependencyCleanup(bool cancel) => UniTask.ToCoroutine(async () =>
+        [UnityTest]
+        public IEnumerator FailedPreloadWaitsForTheFirstSceneAndRollsItBackBeforeRetry() => CheckDependencyCleanup("HUD", "Map");
+
+        private IEnumerator CheckDependencyCleanup(string firstToFinish, string lastToFinish, bool cancel = false) => UniTask.ToCoroutine(async () =>
         {
             await Controller.LoadAsync(SceneKind.Other, default);
             var shared = Find("Shared");
             var provider = new PendingBundles();
             // ResourceManager caches providers by ID even after removal from ResourceProviders.
             provider.Initialize(System.Guid.NewGuid().ToString("N"), "");
-            var failure = new InvalidOperationException("Map bundle failed");
+            var failure = new InvalidOperationException($"{firstToFinish} bundle failed");
             var handler = ResourceManager.ExceptionHandler;
             ResourceManager.ExceptionHandler = (handle, error) =>
             {
@@ -307,11 +310,11 @@ namespace Transition.Tests
                     // Cancel after both bundle requests have started, before either completes.
                     source.Cancel();
                 }
-                provider.Finish("Map", cancel ? null : failure);
+                provider.Finish(firstToFinish, cancel ? null : failure);
                 await UniTask.NextFrame();
                 await UniTask.NextFrame();
                 var stillPending = load.Status == UniTaskStatus.Pending;
-                provider.Finish("HUD");
+                provider.Finish(lastToFinish);
                 var error = await ObserveFailure(load);
                 Assert.That(stillPending, Is.True);
                 if (cancel)

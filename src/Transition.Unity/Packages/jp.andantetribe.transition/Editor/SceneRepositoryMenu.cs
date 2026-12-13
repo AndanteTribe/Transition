@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
@@ -10,6 +11,7 @@ using UnityEngine;
 
 namespace Transition.Editor
 {
+    [ExcludeFromCodeCoverage] // Unity registers these menus only in interactive Editor sessions.
     internal static partial class SceneRepositoryMenu
     {
         private delegate void AddMenuItem(string path, string shortcut, bool isChecked, int priority, Action execute, Func<bool>? validate);
