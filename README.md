@@ -147,6 +147,66 @@ Use one `SceneController<TSceneKind>` for scene transitions, or `SceneController
 
 If Unity cannot start loading the first scene, `CurrentScene` is preserved. In the Editor, an empty or fully disabled Scene List in the active Build Profile causes `RestartAsync` to throw `InvalidOperationException`. Once the `Single` load starts, cancellation is reported only after the load completes and `CurrentScene` is reset to `null`.
 
+## Example: Back navigation with a stack
+
+This example wraps `SceneController<SceneKind>` and stores only the `SceneKind` keys to return to. `PushAsync` moves to the next group and `PopAsync` reloads the previous one. The history changes only after a successful transition. `PopAsync` returns `false` if there is nowhere to go back to.
+
+```csharp
+var controller = new SceneController<SceneKind>(repository);
+var stackController = new StackSceneController(controller);
+await stackController.PushAsync(SceneKind.Title, cancellationToken);
+await stackController.PushAsync(SceneKind.Game, cancellationToken);
+await stackController.PopAsync(cancellationToken); // Back to Title
+```
+
+Reuse the same `StackSceneController` across transitions to keep the history.
+
+### StackSceneController implementation
+
+The controller serializes the work inside `LoadAsync`. Two overlapping `PopAsync` calls could read the same destination before either updates the history. This example uses `UniTaskSemaphore` to serialize the whole operation, from reading the history to updating it. If callers always `await` one operation before starting the next, you can omit `_gate` and both `WaitScopeAsync` lines.
+
+```csharp
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using Transition;
+using UniTaskPlus;
+
+public sealed class StackSceneController
+{
+    private readonly SceneController<SceneKind> _controller;
+    private readonly Stack<SceneKind> _history = new();
+    private readonly UniTaskSemaphore _gate = new(1, 1);
+
+    public StackSceneController(SceneController<SceneKind> controller) =>
+        _controller = controller;
+
+    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken)
+    {
+        using var _ = await _gate.WaitScopeAsync(cancellationToken);
+        var previous = _controller.CurrentScene;
+        await _controller.LoadAsync(next, cancellationToken);
+        if (previous is { } scene)
+        {
+            _history.Push(scene);
+        }
+    }
+
+    public async UniTask<bool> PopAsync(CancellationToken cancellationToken)
+    {
+        using var _ = await _gate.WaitScopeAsync(cancellationToken);
+        if (!_history.TryPeek(out var previous))
+        {
+            return false;
+        }
+
+        await _controller.LoadAsync(previous, cancellationToken);
+        _history.Pop();
+        return true;
+    }
+}
+```
+
 ## License
 
 [MIT](LICENSE)

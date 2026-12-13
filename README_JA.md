@@ -147,6 +147,66 @@ await controller.LoadAsync(SceneKind.Title, cancellationToken);
 
 再起動を開始できなければ `CurrentScene` を維持します。Editor では、アクティブな Build Profile の Scene List に有効なシーンがない場合、`RestartAsync` は `InvalidOperationException` を投げます。`Single` ロード開始後にキャンセルされた場合は、ロード完了後に `CurrentScene` を `null` にしてからキャンセルを通知します。
 
+## 応用例：スタックで前のシーンに戻る
+
+`SceneController<SceneKind>` をラップして、戻り先の `SceneKind` だけをスタックに積む例です。`PushAsync` で次のグループに進み、`PopAsync` で直前のグループを再ロードします。履歴は遷移に成功したときだけ更新し、戻り先がなければ `PopAsync` は `false` を返します。
+
+```csharp
+var controller = new SceneController<SceneKind>(repository);
+var stackController = new StackSceneController(controller);
+await stackController.PushAsync(SceneKind.Title, cancellationToken);
+await stackController.PushAsync(SceneKind.Game, cancellationToken);
+await stackController.PopAsync(cancellationToken); // Title に戻る
+```
+
+履歴を共有するため、シーン遷移には同じ `StackSceneController` を使います。
+
+### StackSceneController の実装例
+
+Controller が直列化するのは `LoadAsync` の中の処理です。`PopAsync` が重なると、両方が同じ戻り先を読み取ってしまうため、この例では履歴の読み取りから更新までを `UniTaskSemaphore` で直列化します。呼び出し元が必ず1件ずつ `await` する場合は、`_gate` と2か所の `WaitScopeAsync` を省略できます。
+
+```csharp
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using Transition;
+using UniTaskPlus;
+
+public sealed class StackSceneController
+{
+    private readonly SceneController<SceneKind> _controller;
+    private readonly Stack<SceneKind> _history = new();
+    private readonly UniTaskSemaphore _gate = new(1, 1);
+
+    public StackSceneController(SceneController<SceneKind> controller) =>
+        _controller = controller;
+
+    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken)
+    {
+        using var _ = await _gate.WaitScopeAsync(cancellationToken);
+        var previous = _controller.CurrentScene;
+        await _controller.LoadAsync(next, cancellationToken);
+        if (previous is { } scene)
+        {
+            _history.Push(scene);
+        }
+    }
+
+    public async UniTask<bool> PopAsync(CancellationToken cancellationToken)
+    {
+        using var _ = await _gate.WaitScopeAsync(cancellationToken);
+        if (!_history.TryPeek(out var previous))
+        {
+            return false;
+        }
+
+        await _controller.LoadAsync(previous, cancellationToken);
+        _history.Pop();
+        return true;
+    }
+}
+```
+
 ## ライセンス
 
 [MIT](LICENSE)
