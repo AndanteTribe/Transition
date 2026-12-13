@@ -70,7 +70,7 @@ namespace Transition.Tests
             };
             try
             {
-                var load = popup ? Repository.LoadAsync(PopupKind.Menu).AsUniTask() : Controller.LoadAsync(SceneKind.Other, default);
+                var load = popup ? Controller.LoadAsync(PopupKind.Menu, default).AsUniTask() : Controller.LoadAsync(SceneKind.Other, default);
                 var error = await ObserveFailure(load);
                 Assert.That(error, Is.TypeOf<InvalidOperationException>());
                 Assert.That(error.Message, Does.Contain("Failed to load scene"));
@@ -155,7 +155,7 @@ namespace Transition.Tests
                 }
             })
             {
-                var load = Repository.LoadAsync(PopupKind.Menu, caller.Token);
+                var load = Controller.LoadAsync(PopupKind.Menu, caller.Token);
                 caller.Cancel();
                 var error = await ObserveFailure(load.AsUniTask());
                 Assert.That(error, Is.TypeOf<AggregateException>());

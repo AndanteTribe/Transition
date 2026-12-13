@@ -3,7 +3,9 @@
 ## シーン遷移の利用前提
 
 - シーン遷移は1つの [SceneController](src/Transition.Unity/Packages/jp.andantetribe.transition/Runtime/SceneController.cs) で管理する。[SceneRepository](src/Transition.Unity/Packages/jp.andantetribe.transition/Runtime/SceneRepository.cs) は Controller 経由で使う。同じ Controller に複数の要求が待機することや、遷移元と遷移先で一部のシーンを共有することはある。
+- ポップアップを使わない場合は `SceneController<TSceneKind>` を使う。ポップアップ用の `LoadAsync` は `SceneController<TSceneKind, TPopupKind>` だけが公開し、どちらも通常遷移・全アンロード・再起動の実装を共有する。
 - 要求の直列化と `CurrentScene` の管理は Controller が担う。Repository に遷移用のセマフォやロード済みシーンの一覧を持たせない。
+- ポップアップの `LoadAsync` も通常遷移と同じキューで処理し、ロード時の後始末は Repository が担う。ロード完了後はキューを解放し、呼び出し元が返された `IUniTaskAsyncDisposable` で個別に閉じる。開閉で `CurrentScene` は変わらず、`UnloadAllAsync` でもポップアップは閉じない。
 - 呼び出しとキャンセル発火はどちらも Unity のメインスレッドで行う前提とする。`Cancel()` やセマフォ解放の際には、待機していた処理が同じスレッドで即座に再開し、新しい遷移を要求することがある。
 - [CancellationTokenSourcePool](src/Transition.Unity/Packages/jp.andantetribe.transition/Runtime/CancellationTokenSourcePool.cs) は要求ごとに、呼び出し元と Controller の強制再起動用の2つのトークンを登録する。どちらが発火してもその要求をキャンセルし、プールに返す前に両方の登録を解除する。Repository は渡されたトークンをその要求の間だけ使い、キャンセル登録を完了後に持ち越さない。
 
