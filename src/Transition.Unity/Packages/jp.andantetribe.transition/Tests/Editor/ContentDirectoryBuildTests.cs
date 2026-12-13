@@ -19,6 +19,31 @@ namespace Transition.Tests
         private const string Manifest = "Library/PlayerDataCache/WebGLPreloadedStreamingAssets/" + DirectoryName + ".manifest";
 
         [Test]
+        public void LoadReturnsFirstRepositoryOrFiltersByAssetName()
+        {
+            var folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", $"TransitionTests_{Guid.NewGuid():N}"));
+            try
+            {
+                Assert.That(ContentRepository.Load(), Is.Null);
+                var first = ScriptableObject.CreateInstance<ContentRepository>();
+                var second = ScriptableObject.CreateInstance<ContentRepository>();
+                AssetDatabase.CreateAsset(first, $"{folder}/First.asset");
+                AssetDatabase.CreateAsset(second, $"{folder}/Second.asset");
+
+                var loaded = ContentRepository.Load();
+                Assert.That(loaded, Is.SameAs(first).Or.SameAs(second));
+                Assert.That(ContentRepository.Load(""), Is.SameAs(loaded));
+                Assert.That(ContentRepository.Load("First"), Is.SameAs(first));
+                Assert.That(ContentRepository.Load("Second"), Is.SameAs(second));
+                Assert.That(ContentRepository.Load("Missing"), Is.Null);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void OnlyRegisteredRepositoriesProduceContentAndManifestEntries()
         {
             // PrepareForBuild discovers all repository assets in the project and clears the last build.

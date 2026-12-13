@@ -33,7 +33,7 @@ Assembly Definition を使う場合は、ゲーム側のアセンブリから `T
 
 | Repository | 用途と設定 |
 | --- | --- |
-| `ContentDirectorySceneRepository` | シーンを Player に同梱する場合に使います。Transition が登録したシーンから Content Directory をビルドし、`StreamingAssets` に含めて起動時に自動登録します。 |
+| `ContentDirectorySceneRepository` | シーンを Player に同梱する場合に使います。Transition が Repository アセットと登録済みのシーンから Content Directory をビルドし、`StreamingAssets` に含めて起動時に自動登録します。 |
 | `AddressableSceneRepository` | Addressables でシーンを管理する場合に使います。対象シーンを Addressable に設定し、通常どおり Addressables のコンテンツをビルドします。 |
 
 ランタイム用のアセンブリに `GameSceneRepository.cs` を作成します。Addressables を使う場合は、アセットを作成する前に、継承元を `ContentDirectorySceneRepository` から `AddressableSceneRepository` に変更してください。
@@ -70,7 +70,7 @@ Editor スクリプトからも、`Transition.Editor` 名前空間の `ContentDi
 
 ### 3. シーンを切り替える
 
-`GameFlow.cs` を作成して `Bootstrap` 内の GameObject にアタッチし、**Repository** に先ほどのアセットを割り当てます。
+`GameFlow.cs` を作成して `Bootstrap` 内の GameObject にアタッチします。Content Directory を使う場合は、Inspector で Repository を割り当てずに `GameSceneRepository.Load()` で取得できます。
 
 ```csharp
 using System.Threading;
@@ -80,11 +80,13 @@ using UnityEngine;
 
 public sealed class GameFlow : MonoBehaviour
 {
-    [SerializeField] private GameSceneRepository _repository = null!;
+    private ContentDirectorySceneRepository<SceneKind, PopupKind> _repository = null!;
     private SceneController<SceneKind, PopupKind> _controller = null!;
 
     private void Start()
     {
+        _repository = GameSceneRepository.Load()
+            ?? throw new System.InvalidOperationException("Scene repository not found.");
         _controller = new SceneController<SceneKind, PopupKind>(_repository);
         _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
     }
@@ -101,6 +103,13 @@ public sealed class GameFlow : MonoBehaviour
     }
 }
 ```
+
+`Load(string name = "")` は、`SceneKind` と `PopupKind` の型の組み合わせが同じ Repository を、Editor では `AssetDatabase` から、Player では登録済みの Content Directory から検索します。該当するアセットがなければ `null` を返します。
+
+- `GameSceneRepository.Load()` と `GameSceneRepository.Load("")` は、最初に見つかった1件を返します。
+- `GameSceneRepository.Load("Main")` は、`Main.asset` のようにアセット名が完全一致する最初の1件を返します。大文字と小文字を区別し、パスと拡張子は含めません。
+
+**Addressables を使う場合**は、`_repository` の宣言を `[SerializeField] private GameSceneRepository _repository = null!;` に変更し、`Start()` 内の `_repository` への代入を削除します。Inspector の **Repository** に先ほどのアセットを割り当ててください。
 
 `Bootstrap` を開いて Play Mode に入ります。Hierarchy に `Shared` と `Title` が表示されたら、`GameFlow` コンポーネントのコンテキストメニューから **Start Game** を選びます。`Shared` はそのまま残り、`Title` が `Map` と `HUD` に切り替わります。続いてポップアップの `Notice` が開き、2秒後に閉じます。
 
