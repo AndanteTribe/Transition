@@ -12,6 +12,10 @@ using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using static Transition.SceneRepository;
+#if UNITY_EDITOR
+using System.Linq;
+using UnityEditor;
+#endif
 
 namespace Transition
 {
@@ -45,6 +49,37 @@ namespace Transition
         [SerializeField]
         private Dictionary<TPopupKind, LoadableSceneId> _popups = null!;
 #pragma warning restore UAC1016
+
+        /// <summary>
+        /// Returns the first matching repository for these scene and popup kinds, or null if none exists.
+        /// </summary>
+        /// <param name="name">Case-sensitive asset name without the extension. An empty string matches any name.</param>
+        public static ContentDirectorySceneRepository<TSceneKind, TPopupKind>? Load(string name = "")
+        {
+#if UNITY_EDITOR
+            var repositoryType = typeof(ContentDirectorySceneRepository<TSceneKind, TPopupKind>);
+            var repositories = TypeCache.GetTypesDerivedFrom(typeof(ContentDirectorySceneRepository<,>))
+                .Where(type => !type.IsAbstract && repositoryType.IsAssignableFrom(type))
+                .SelectMany(type =>
+                    AssetDatabase.FindAssets($"t:{type.Name}").Select(AssetDatabase.GUIDToAssetPath).Where(path => AssetDatabase.GetMainAssetTypeAtPath(path) == type))
+                .Select(AssetDatabase.LoadAssetAtPath<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>);
+#else
+            var handle = ContentDirectorySceneRepositoryInitializer.Handle;
+            if (!handle.IsValid)
+            {
+                return null;
+            }
+            var repositories = ContentLoadManager.GetRootAssets<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>(handle);
+#endif
+            foreach (var repository in repositories)
+            {
+                if (repository != null && (name == "" || repository.name == name))
+                {
+                    return repository;
+                }
+            }
+            return null;
+        }
 
         /// <summary>
         /// Loads any missing scenes in the requested group.

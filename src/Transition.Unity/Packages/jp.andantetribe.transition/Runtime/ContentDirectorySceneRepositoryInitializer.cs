@@ -18,6 +18,8 @@ namespace Transition
         public const string DirectoryName = "jp.andantetribe.transition.scenes";
 
 #if !UNITY_EDITOR
+        internal static ContentDirectoryHandle Handle { get; private set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Register()
         {
@@ -38,7 +40,8 @@ namespace Transition
                 return;
             }
 
-            if (!ContentLoadManager.RegisterContentDirectory(path).IsValid)
+            Handle = ContentLoadManager.RegisterContentDirectory(path);
+            if (!Handle.IsValid)
             {
                 throw new InvalidOperationException($"Failed to register the scene repository content directory: {path}");
             }
