@@ -80,14 +80,13 @@ using UnityEngine;
 
 public sealed class GameFlow : MonoBehaviour
 {
-    private ContentDirectorySceneRepository<SceneKind, PopupKind> _repository = null!;
     private SceneController<SceneKind, PopupKind> _controller = null!;
 
     private void Start()
     {
-        _repository = GameSceneRepository.Load()
+        var repository = GameSceneRepository.Load()
             ?? throw new System.InvalidOperationException("Scene repository not found.");
-        _controller = new SceneController<SceneKind, PopupKind>(_repository);
+        _controller = new SceneController<SceneKind, PopupKind>(repository);
         _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
     }
 
@@ -98,7 +97,7 @@ public sealed class GameFlow : MonoBehaviour
     {
         await _controller.LoadAsync(SceneKind.Game, cancellationToken);
 
-        await using var notice = await _repository.LoadAsync(PopupKind.Notice, cancellationToken);
+        await using var notice = await _controller.LoadAsync(PopupKind.Notice, cancellationToken);
         await UniTask.Delay(2000, cancellationToken: cancellationToken);
     }
 }
@@ -109,24 +108,30 @@ public sealed class GameFlow : MonoBehaviour
 - `GameSceneRepository.Load()` and `GameSceneRepository.Load("")` return the first repository found.
 - `GameSceneRepository.Load("Main")` returns the first repository named `Main`, such as `Main.asset`. The name must match exactly, including case. Omit the path and extension.
 
-**For Addressables**, declare the field as `[SerializeField] private GameSceneRepository _repository = null!;`, remove the assignment to `_repository` in `Start()`, and assign the asset to **Repository** in the Inspector.
+**For Addressables**, add `[SerializeField] private GameSceneRepository _repository = null!;` to `GameFlow` and assign the asset to **Repository** in the Inspector. In `Start()`, pass `_repository` directly to the controller instead of calling `GameSceneRepository.Load()`.
 
 Open `Bootstrap` and enter Play Mode. Once `Shared` and `Title` appear in the Hierarchy, select **Start Game** from the `GameFlow` component's context menu. `Map` and `HUD` replace `Title` while `Shared` stays loaded. The `Notice` popup opens and closes after two seconds.
 
 ### Popups
 
-Open popups directly through the repository. Each call returns an `IUniTaskAsyncDisposable` for one instance, so you can open the same popup twice and close each independently. `await using` calls `DisposeAsync()` when the scope ends, including on cancellation. Popups do not change `CurrentScene`.
+Pass a `PopupKind` to `SceneController.LoadAsync` to open a popup. Each call returns an `IUniTaskAsyncDisposable` for one instance, so you can open the same popup twice and close each independently. `await using` calls `DisposeAsync()` when the scope ends, including on cancellation. Popups do not change `CurrentScene`.
 
-**Without popups**, derive from `ContentDirectorySceneRepository<SceneKind>` or `AddressableSceneRepository<SceneKind>` and use `SceneController<SceneKind, SceneRepository.DefaultPopupKind>`. Omit `PopupKind` and the popup code. The Inspector hides **Popups**.
+**Without popups**, derive from `ContentDirectorySceneRepository<SceneKind>` or `AddressableSceneRepository<SceneKind>` and use `SceneController<SceneKind>`. Omit `PopupKind` and the popup code. The Inspector hides **Popups**, and `LoadAsync` accepts only scene keys.
+
+```csharp
+var controller = new SceneController<SceneKind>(repository);
+await controller.LoadAsync(SceneKind.Title, cancellationToken);
+```
 
 ## SceneController API
 
-Use one `SceneController<TSceneKind, TPopupKind>` for regular transitions. It processes requests one at a time. Within a group, loads can overlap and new scenes activate in registration order. Call the API and trigger cancellation on Unity's main thread.
+Use one `SceneController<TSceneKind>` for scene transitions, or `SceneController<TSceneKind, TPopupKind>` if you also use popups. It processes requests one at a time. Once a popup loads, the next request can start while the popup stays open. Within a group, loads can overlap and new scenes activate in registration order. Call the API and trigger cancellation on Unity's main thread.
 
 | Member | Behavior |
 | --- | --- |
 | `CurrentScene` | The last successfully loaded group key (`TSceneKind?`). Initially `null`. This is independent of Unity's active scene. |
 | `LoadAsync(sceneName, cancellationToken)` | Loads the target group, keeps shared scenes, then unloads scenes exclusive to the previous group. |
+| `LoadAsync(popup, cancellationToken)` | Available only with `TPopupKind`. Opens a new popup instance and returns an `IUniTaskAsyncDisposable` that closes it. |
 | `UnloadAllAsync(cancellationToken)` | Unloads the current group and resets `CurrentScene` to `null`. The bootstrap scene and separately opened popups stay loaded. |
 | `RestartAsync(forceImmediate, cancellationToken)` | Loads build index `0` in `LoadSceneMode.Single` and resets `CurrentScene` to `null`. The scene can have any name. |
 

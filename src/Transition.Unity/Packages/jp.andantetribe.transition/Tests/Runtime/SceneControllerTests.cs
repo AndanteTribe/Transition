@@ -19,13 +19,13 @@ namespace Transition.Tests
     public class SceneControllerTests
     {
         private Repository _repository = null!;
-        private SceneController<Kind, SceneRepository.DefaultPopupKind> _controller = null!;
+        private SceneController<Kind> _controller = null!;
 
         [SetUp]
         public void SetUp()
         {
             _repository = ScriptableObject.CreateInstance<Repository>();
-            _controller = new SceneController<Kind, SceneRepository.DefaultPopupKind>(_repository);
+            _controller = new SceneController<Kind>(_repository);
         }
 
         [TearDown]
@@ -34,8 +34,7 @@ namespace Transition.Tests
         [Test]
         public void NullRepositoryIsRejectedAtConstruction()
         {
-            var error = Assert.Throws<ArgumentNullException>(() =>
-                new SceneController<Kind, SceneRepository.DefaultPopupKind>(null!));
+            var error = Assert.Throws<ArgumentNullException>(() => new SceneController<Kind>(null!));
             Assert.That(error.ParamName, Is.EqualTo("repository"));
         }
 
@@ -439,6 +438,28 @@ namespace Transition.Tests
                 queuedCancellation.Cancel();
                 await _controller.LoadAsync(Kind.Game, default);
             }
+        }
+
+        [Test]
+        public void ForcedRestartCancelsQueuedPopupBeforeRepositoryValidation()
+        {
+#if UNITY_EDITOR
+            using var sceneList = new RestartSceneList(includeTestScene: true);
+#endif
+            var controller = new SceneController<Kind, SceneRepository.DefaultPopupKind>(_repository);
+            var gate = new UniTaskCompletionSource();
+            _repository.WaitAfterFirstSceneLoad = gate.Task;
+            var active = controller.LoadAsync(Kind.Title, default);
+            var popup = controller.LoadAsync(SceneRepository.DefaultPopupKind.Empty, default);
+            Assert.That(popup.Status, Is.EqualTo(UniTaskStatus.Pending));
+
+            using var caller = new CancellationTokenSource();
+            var restart = controller.RestartAsync(true, caller.Token);
+            Assert.Catch<OperationCanceledException>(() => popup.GetAwaiter().GetResult());
+            caller.Cancel();
+            Assert.Catch<OperationCanceledException>(() => restart.GetAwaiter().GetResult());
+            gate.TrySetResult();
+            Assert.Catch<OperationCanceledException>(() => active.GetAwaiter().GetResult());
         }
 
         [Test]

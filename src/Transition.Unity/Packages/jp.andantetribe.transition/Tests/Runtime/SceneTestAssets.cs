@@ -13,11 +13,6 @@ namespace Transition.Tests
     public enum SceneKind { Title, Game, Empty, Other, Unknown }
     public enum PopupKind { Menu, Dialog, Unknown }
 
-    public sealed class ContentWithoutPopups : ContentDirectorySceneRepository<SceneKind> { }
-#if ENABLE_ADDRESSABLE
-    public sealed class AddressableWithoutPopups : AddressableSceneRepository<SceneKind> { }
-#endif
-
     public static class SceneTestAssets
     {
         private const string Template = "Packages/jp.andantetribe.transition/Tests/Runtime/Empty.unity";

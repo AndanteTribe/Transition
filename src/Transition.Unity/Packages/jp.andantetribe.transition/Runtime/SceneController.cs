@@ -9,7 +9,38 @@ using UnityEngine.SceneManagement;
 namespace Transition
 {
     /// <summary>
-    /// Controls scene transitions using a scene repository.
+    /// Controls scene transitions without popup support.
+    /// </summary>
+    /// <remarks>Call these methods and cancel their tokens on Unity's main thread.</remarks>
+    public sealed class SceneController<TSceneKind> where TSceneKind : unmanaged, Enum
+    {
+        private readonly SceneController<TSceneKind, SceneRepository.DefaultPopupKind> _controller;
+
+        /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.CurrentScene"/>
+        public TSceneKind? CurrentScene => _controller.CurrentScene;
+
+        /// <summary>
+        /// Creates a controller that uses the specified scene repository.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="repository"/> is null.</exception>
+        public SceneController(SceneRepository<TSceneKind, SceneRepository.DefaultPopupKind> repository) =>
+            _controller = new(repository);
+
+        /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.LoadAsync(TSceneKind, CancellationToken)"/>
+        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken) =>
+            _controller.LoadAsync(sceneName, cancellationToken);
+
+        /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.UnloadAllAsync"/>
+        public UniTask UnloadAllAsync(CancellationToken cancellationToken) =>
+            _controller.UnloadAllAsync(cancellationToken);
+
+        /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.RestartAsync"/>
+        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken) =>
+            _controller.RestartAsync(forceImmediate, cancellationToken);
+    }
+
+    /// <summary>
+    /// Controls scene transitions and popup loads using a scene repository.
     /// </summary>
     /// <remarks>Call these methods and cancel their tokens on Unity's main thread.</remarks>
     public sealed class SceneController<TSceneKind, TPopupKind>
@@ -76,6 +107,31 @@ namespace Transition
                     }
                 }
                 self.CurrentScene = target;
+            }
+        }
+
+        /// <summary>
+        /// Loads a popup without changing <see cref="CurrentScene"/>.
+        /// Dispose the returned scope to close this instance.
+        /// </summary>
+        public UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind popup, CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
+            }
+            var poolScope = CancellationTokenSourcePool.Rent(cancellationToken, _forceRestartSource.Token, out var source);
+            return LoadPopupCoreAsync(this, popup, poolScope, source.Token);
+
+            static async UniTask<IUniTaskAsyncDisposable> LoadPopupCoreAsync(
+                SceneController<TSceneKind, TPopupKind> self,
+                TPopupKind popup,
+                CancellationTokenSourcePool.PoolScope poolScope,
+                CancellationToken cancellationToken)
+            {
+                using var _ = poolScope;
+                using var __ = await self._semaphore.WaitScopeAsync(cancellationToken);
+                return await self._repository.LoadAsync(popup, cancellationToken);
             }
         }
 

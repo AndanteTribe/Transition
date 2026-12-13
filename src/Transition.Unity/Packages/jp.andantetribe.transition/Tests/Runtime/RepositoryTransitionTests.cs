@@ -319,44 +319,55 @@ namespace Transition.Tests
             Assert.That(Find("Shared"), Is.EqualTo(shared));
         });
 
-        // Popups have their own public scope API; SceneController only handles regular transitions.
         [UnityTest]
         public IEnumerator TwoPopupsCanCloseIndependentlyAndReopen() => UniTask.ToCoroutine(async () =>
         {
             await Controller.LoadAsync(SceneKind.Other, default);
-            var first = await Repository.LoadAsync(PopupKind.Menu);
+            var first = await Controller.LoadAsync(PopupKind.Menu, default);
             var original = Find("Popup");
-            var second = await Repository.LoadAsync(PopupKind.Menu);
+            var second = await Controller.LoadAsync(PopupKind.Menu, default);
             AssertState(SceneKind.Other, "Shared", "Popup", "Popup");
             await second.DisposeAsync();
             await second.DisposeAsync();
             Assert.That(original.isLoaded, Is.True);
             AssertState(SceneKind.Other, "Shared", "Popup");
             await first.DisposeAsync();
-            var reopened = await Repository.LoadAsync(PopupKind.Menu);
-            await reopened.DisposeAsync();
             AssertState(SceneKind.Other, "Shared");
+            await using (var reopened = await Controller.LoadAsync(PopupKind.Menu, default))
+            {
+                await Controller.UnloadAllAsync(default);
+                AssertState(null, "Popup");
+            }
+            AssertState(null);
         });
 
         [UnityTest]
         public IEnumerator CancelPopupWhileLoadingWaitsForCleanupAndAllowsRetry() => UniTask.ToCoroutine(async () =>
         {
             using var source = new CancellationTokenSource();
-            var popup = Repository.LoadAsync(PopupKind.Menu, source.Token);
+            var popup = Controller.LoadAsync(PopupKind.Menu, source.Token);
             Assert.That(popup.Status, Is.EqualTo(UniTaskStatus.Pending));
+            var unload = Controller.UnloadAllAsync(default);
             source.Cancel();
+            Assert.That(unload.Status, Is.EqualTo(UniTaskStatus.Pending));
             var (canceled, _) = await popup.SuppressCancellationThrow();
             Assert.That(canceled, Is.True);
+            await unload;
             AssertState(null);
-            var retry = await Repository.LoadAsync(PopupKind.Menu);
+            var retry = await Controller.LoadAsync(PopupKind.Menu, default);
             await retry.DisposeAsync();
             AssertState(null);
         });
 
         [Test]
-        public void PopupValidationPrecedesPreCancellation()
+        public void OnlyTheRepositoryValidatesThePopupBeforeCheckingCancellation()
         {
             var token = new CancellationToken(true);
+            var canceled = Controller.LoadAsync(PopupKind.Unknown, token);
+            Assert.That(canceled.Status, Is.EqualTo(UniTaskStatus.Canceled));
+            var error = Assert.Catch<OperationCanceledException>(() => canceled.GetAwaiter().GetResult());
+            Assert.That(error.CancellationToken, Is.EqualTo(token));
+
             Assert.Throws<ArgumentException>(() => { _ = Repository.LoadAsync(PopupKind.Unknown, token); });
             var popup = Repository.LoadAsync(PopupKind.Menu, token);
             Assert.That(popup.Status, Is.EqualTo(UniTaskStatus.Canceled));
@@ -367,6 +378,32 @@ namespace Transition.Tests
 
     public sealed class PopupSupportTests
     {
+        [TestCase(typeof(ContentWithoutPopups))]
+#if ENABLE_ADDRESSABLE
+        [TestCase(typeof(AddressableWithoutPopups))]
+#endif
+        public void SceneOnlyControllerLoadsAndUnloadsWithoutAPopupKind(Type type)
+        {
+            var repository = (SceneRepository<SceneKind, SceneRepository.DefaultPopupKind>)CreateEmpty(type);
+            try
+            {
+                using var serialized = new SerializedObject(repository);
+                Add(serialized, SceneKind.Title);
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+
+                var controller = new SceneController<SceneKind>(repository);
+                // A default literal must resolve unambiguously to the scene overload.
+                controller.LoadAsync(default, default).GetAwaiter().GetResult();
+                Assert.That(controller.CurrentScene, Is.EqualTo(SceneKind.Title));
+                controller.UnloadAllAsync(default).GetAwaiter().GetResult();
+                Assert.That(controller.CurrentScene, Is.Null);
+            }
+            finally
+            {
+                Object.DestroyImmediate(repository);
+            }
+        }
+
         [TestCase(typeof(ContentWithoutPopups))]
 #if ENABLE_ADDRESSABLE
         [TestCase(typeof(AddressableWithoutPopups))]

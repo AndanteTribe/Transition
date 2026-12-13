@@ -80,14 +80,13 @@ using UnityEngine;
 
 public sealed class GameFlow : MonoBehaviour
 {
-    private ContentDirectorySceneRepository<SceneKind, PopupKind> _repository = null!;
     private SceneController<SceneKind, PopupKind> _controller = null!;
 
     private void Start()
     {
-        _repository = GameSceneRepository.Load()
+        var repository = GameSceneRepository.Load()
             ?? throw new System.InvalidOperationException("Scene repository not found.");
-        _controller = new SceneController<SceneKind, PopupKind>(_repository);
+        _controller = new SceneController<SceneKind, PopupKind>(repository);
         _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
     }
 
@@ -98,7 +97,7 @@ public sealed class GameFlow : MonoBehaviour
     {
         await _controller.LoadAsync(SceneKind.Game, cancellationToken);
 
-        await using var notice = await _repository.LoadAsync(PopupKind.Notice, cancellationToken);
+        await using var notice = await _controller.LoadAsync(PopupKind.Notice, cancellationToken);
         await UniTask.Delay(2000, cancellationToken: cancellationToken);
     }
 }
@@ -109,24 +108,30 @@ public sealed class GameFlow : MonoBehaviour
 - `GameSceneRepository.Load()` と `GameSceneRepository.Load("")` は、最初に見つかった1件を返します。
 - `GameSceneRepository.Load("Main")` は、`Main.asset` のようにアセット名が完全一致する最初の1件を返します。大文字と小文字を区別し、パスと拡張子は含めません。
 
-**Addressables を使う場合**は、`_repository` の宣言を `[SerializeField] private GameSceneRepository _repository = null!;` に変更し、`Start()` 内の `_repository` への代入を削除します。Inspector の **Repository** に先ほどのアセットを割り当ててください。
+**Addressables を使う場合**は、`GameFlow` に `[SerializeField] private GameSceneRepository _repository = null!;` を追加し、Inspector の **Repository** に先ほどのアセットを割り当ててください。`Start()` では `GameSceneRepository.Load()` の代わりに `_repository` を直接 Controller に渡します。
 
 `Bootstrap` を開いて Play Mode に入ります。Hierarchy に `Shared` と `Title` が表示されたら、`GameFlow` コンポーネントのコンテキストメニューから **Start Game** を選びます。`Shared` はそのまま残り、`Title` が `Map` と `HUD` に切り替わります。続いてポップアップの `Notice` が開き、2秒後に閉じます。
 
 ### ポップアップ
 
-ポップアップは Repository から直接開きます。呼び出しごとに1つのインスタンスを管理する `IUniTaskAsyncDisposable` が返るため、同じポップアップを複数開いて個別に閉じられます。`await using` を使うと、キャンセル時も含めてスコープを抜けるときに `DisposeAsync()` が呼ばれます。ポップアップの開閉で `CurrentScene` は変わりません。
+`SceneController.LoadAsync` に `PopupKind` を渡すとポップアップが開きます。呼び出しごとに1つのインスタンスを管理する `IUniTaskAsyncDisposable` が返るため、同じポップアップを複数開いて個別に閉じられます。`await using` を使うと、キャンセル時も含めてスコープを抜けるときに `DisposeAsync()` が呼ばれます。ポップアップの開閉で `CurrentScene` は変わりません。
 
-**ポップアップを使わない場合**は、`ContentDirectorySceneRepository<SceneKind>` または `AddressableSceneRepository<SceneKind>` を継承し、`SceneController<SceneKind, SceneRepository.DefaultPopupKind>` を使います。`PopupKind` の定義とポップアップの処理は不要で、Inspector の **Popups** も非表示になります。
+**ポップアップを使わない場合**は、`ContentDirectorySceneRepository<SceneKind>` または `AddressableSceneRepository<SceneKind>` を継承し、`SceneController<SceneKind>` を使います。`PopupKind` の定義とポップアップの処理は不要です。Inspector の **Popups** は非表示になり、`LoadAsync` にはシーンのキーだけを指定できます。
+
+```csharp
+var controller = new SceneController<SceneKind>(repository);
+await controller.LoadAsync(SceneKind.Title, cancellationToken);
+```
 
 ## SceneController API
 
-通常のシーン遷移は1つの `SceneController<TSceneKind, TPopupKind>` で管理します。Controller は要求を1件ずつ処理します。グループ内では複数シーンのロードを並行して進め、新規シーンを登録順に有効化します。API の呼び出しとキャンセルの発火は、どちらも Unity のメインスレッドで行ってください。
+シーン遷移は1つの `SceneController<TSceneKind>` で管理します。ポップアップも使う場合は `SceneController<TSceneKind, TPopupKind>` を使います。Controller は要求を1件ずつ処理します。ポップアップのロードが完了すると、開いたままでも次の要求を開始できます。グループ内では複数シーンのロードを並行して進め、新規シーンを登録順に有効化します。API の呼び出しとキャンセルの発火は、どちらも Unity のメインスレッドで行ってください。
 
 | メンバー | 動作 |
 | --- | --- |
 | `CurrentScene` | 最後に遷移が完了したグループのキー（`TSceneKind?`）です。初期値は `null` で、Unity のアクティブシーンとは別に管理されます。 |
 | `LoadAsync(sceneName, cancellationToken)` | 遷移先をロードし、共有シーンを残して遷移元だけで使っていたシーンをアンロードします。 |
+| `LoadAsync(popup, cancellationToken)` | `TPopupKind` を指定した場合のみ使えます。ポップアップを1つ開き、そのインスタンスを閉じるための `IUniTaskAsyncDisposable` を返します。 |
 | `UnloadAllAsync(cancellationToken)` | 現在のグループをアンロードし、`CurrentScene` を `null` にします。起動シーンと個別に開いたポップアップは残ります。 |
 | `RestartAsync(forceImmediate, cancellationToken)` | ビルドインデックス `0` のシーンを `LoadSceneMode.Single` でロードし、`CurrentScene` を `null` にします。シーン名は任意です。 |
 
