@@ -1,0 +1,98 @@
+#nullable enable
+
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using Transition.Editor;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEngine;
+
+namespace Transition.Tests
+{
+    public sealed class ContentDirectoryBuildTests
+    {
+        private const string DirectoryName = ContentDirectorySceneRepositoryInitializer.DirectoryName;
+        private const string Output = "Temp/" + DirectoryName;
+        private const string Manifest = "Library/PlayerDataCache/WebGLPreloadedStreamingAssets/" + DirectoryName + ".manifest";
+
+        [Test]
+        public void OnlyRegisteredRepositoriesProduceContentAndManifestEntries()
+        {
+            // PrepareForBuild discovers all repository assets in the project and clears the last build.
+            if (TypeCache.GetTypesDerivedFrom(typeof(ContentDirectorySceneRepository<,>))
+                .Any(type => !type.IsAbstract && !type.ContainsGenericParameters && AssetDatabase.FindAssets($"t:{type.Name}").Length != 0))
+            {
+                Assert.Ignore("Requires a project without existing Content Directory repositories.");
+            }
+
+            Assert.That(TypeCache.GetTypesDerivedFrom<BuildPlayerProcessor>(), Does.Contain(typeof(ContentDirectorySceneRepositoryBuildProcessor)));
+            var processor = new ContentDirectorySceneRepositoryBuildProcessor();
+            var suffix = "." + Guid.NewGuid().ToString("N");
+            SceneTestAssets.Setup();
+            try
+            {
+                if (Directory.Exists(Output))
+                {
+                    Directory.Move(Output, Output + suffix);
+                }
+                if (File.Exists(Manifest))
+                {
+                    File.Move(Manifest, Manifest + suffix);
+                }
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(Manifest)!);
+                    File.WriteAllText(Manifest, "obsolete");
+                    processor.PrepareForBuild(CreateContext());
+                    Assert.That(File.Exists(Manifest), Is.False);
+                    Assert.That(Directory.Exists(Output), Is.False);
+
+                    var repository = ScriptableObject.CreateInstance<ContentRepository>();
+                    using (var serialized = new SerializedObject(repository))
+                    {
+                        SceneTestAssets.Add(serialized, SceneKind.Title, SceneTestAssets.Guid("Title"));
+                        SceneTestAssets.Add(serialized, PopupKind.Menu, SceneTestAssets.Guid("Popup"));
+                        serialized.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    AssetDatabase.CreateAsset(repository, $"{SceneTestAssets.Folder}/Repository.asset");
+                    Directory.CreateDirectory(Output);
+                    File.WriteAllText(Output + "/obsolete", "");
+                    processor.PrepareForBuild(CreateContext());
+                    Assert.That(File.Exists(Output + "/obsolete"), Is.False);
+                    var files = Directory.GetFiles(Output, "*", SearchOption.AllDirectories);
+                    Assert.That(files, Is.Not.Empty);
+                    CollectionAssert.AreEquivalent(files.Select(file => Path.GetRelativePath("Temp", file).Replace('\\', '/')),
+                        File.ReadAllLines(Manifest));
+                }
+                finally
+                {
+                    File.Delete(Manifest);
+                    if (Directory.Exists(Output))
+                    {
+                        Directory.Delete(Output, true);
+                    }
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(Output + suffix))
+                {
+                    Directory.Move(Output + suffix, Output);
+                }
+                if (File.Exists(Manifest + suffix))
+                {
+                    File.Move(Manifest + suffix, Manifest);
+                }
+                SceneTestAssets.Cleanup();
+            }
+        }
+
+        // Unity exposes the processor callback publicly but constructs its argument internally.
+        private static BuildPlayerContext CreateContext() => (BuildPlayerContext)Activator.CreateInstance(
+            typeof(BuildPlayerContext), BindingFlags.NonPublic | BindingFlags.Instance, null,
+            new object[] { new BuildPlayerOptions { target = BuildTarget.WebGL } }, null);
+    }
+}
