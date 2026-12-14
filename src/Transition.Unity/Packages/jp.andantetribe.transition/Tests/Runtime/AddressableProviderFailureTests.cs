@@ -131,8 +131,7 @@ namespace Transition.Tests
             })
             {
                 var error = await ObserveFailure(Controller.LoadAsync(SceneKind.Game, default));
-                Assert.That(error, Is.TypeOf<AggregateException>());
-                CollectionAssert.AreEqual(new[] { failure }, ((AggregateException)error).InnerExceptions);
+                Assert.That(error, Is.SameAs(failure));
                 Assert.That(failed.IsValid(), Is.False);
                 AssertState(SceneKind.Title, "Title", "Shared", "Menu");
             }

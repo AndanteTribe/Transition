@@ -64,7 +64,7 @@ namespace Transition
             {
                 return;
             }
-            if (errors.TrueForAll(static error => error is OperationCanceledException))
+            if (errors.Count == 1 || errors.TrueForAll(static error => error is OperationCanceledException))
             {
                 ExceptionDispatchInfo.Capture(errors[0]).Throw();
             }
