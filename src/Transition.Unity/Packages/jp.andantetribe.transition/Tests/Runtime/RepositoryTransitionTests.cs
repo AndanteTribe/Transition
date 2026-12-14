@@ -320,6 +320,22 @@ namespace Transition.Tests
         });
 
         [UnityTest]
+        public IEnumerator SceneAndPopupLoadAndUnloadWithoutCancellationTokens() => UniTask.ToCoroutine(async () =>
+        {
+            await Controller.LoadAsync(SceneKind.Other);
+            AssertState(SceneKind.Other, "Shared");
+
+            await using (var popup = await Controller.LoadAsync(PopupKind.Menu))
+            {
+                AssertState(SceneKind.Other, "Shared", "Popup");
+            }
+            AssertState(SceneKind.Other, "Shared");
+
+            await Controller.UnloadAllAsync();
+            AssertState(null);
+        });
+
+        [UnityTest]
         public IEnumerator TwoPopupsCanCloseIndependentlyAndReopen() => UniTask.ToCoroutine(async () =>
         {
             await Controller.LoadAsync(SceneKind.Other, default);
@@ -393,9 +409,9 @@ namespace Transition.Tests
 
                 var controller = new SceneController<SceneKind>(repository);
                 // A default literal must resolve unambiguously to the scene overload.
-                controller.LoadAsync(default, default).GetAwaiter().GetResult();
+                controller.LoadAsync(default).GetAwaiter().GetResult();
                 Assert.That(controller.CurrentScene, Is.EqualTo(SceneKind.Title));
-                controller.UnloadAllAsync(default).GetAwaiter().GetResult();
+                controller.UnloadAllAsync().GetAwaiter().GetResult();
                 Assert.That(controller.CurrentScene, Is.Null);
             }
             finally
