@@ -33,17 +33,17 @@ namespace Transition
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.LoadAsync(TSceneKind, CancellationToken)"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken) =>
+        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken = default) =>
             _controller.LoadAsync(sceneName, cancellationToken);
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.UnloadAllAsync"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public UniTask UnloadAllAsync(CancellationToken cancellationToken) =>
+        public UniTask UnloadAllAsync(CancellationToken cancellationToken = default) =>
             _controller.UnloadAllAsync(cancellationToken);
 
         /// <inheritdoc cref="SceneController{TSceneKind, TPopupKind}.RestartAsync"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken) =>
+        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken = default) =>
             _controller.RestartAsync(forceImmediate, cancellationToken);
     }
 
@@ -73,7 +73,7 @@ namespace Transition
         /// <summary>
         /// Switches to the requested scene group, keeping shared scenes loaded.
         /// </summary>
-        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken)
+        public UniTask LoadAsync(TSceneKind sceneName, CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -122,7 +122,7 @@ namespace Transition
         /// Loads a popup without changing <see cref="CurrentScene"/>.
         /// Dispose the returned scope to close this instance.
         /// </summary>
-        public UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind popup, CancellationToken cancellationToken)
+        public UniTask<IUniTaskAsyncDisposable> LoadAsync(TPopupKind popup, CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -146,7 +146,7 @@ namespace Transition
         /// <summary>
         /// Unloads the current scene group and clears <see cref="CurrentScene"/>.
         /// </summary>
-        public UniTask UnloadAllAsync(CancellationToken cancellationToken)
+        public UniTask UnloadAllAsync(CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -180,7 +180,7 @@ namespace Transition
         /// <summary>
         /// Loads the scene at build index 0 in Single mode. A forced restart cancels earlier requests first.
         /// </summary>
-        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken)
+        public UniTask RestartAsync(bool forceImmediate, CancellationToken cancellationToken = default)
         {
 #if UNITY_EDITOR
             if (!Array.Exists(UnityEditor.EditorBuildSettings.scenes, static scene => scene.enabled))
