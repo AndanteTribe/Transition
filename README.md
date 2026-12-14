@@ -73,7 +73,6 @@ Editor scripts can read the same warnings with `ContentDirectorySceneRepositoryV
 Create `GameFlow.cs` and attach it to a GameObject in `Bootstrap`. With Content Directory, you can call `GameSceneRepository.Load()` without assigning the repository in the Inspector.
 
 ```csharp
-using System.Threading;
 using Cysharp.Threading.Tasks;
 using Transition;
 using UnityEngine;
@@ -87,18 +86,18 @@ public sealed class GameFlow : MonoBehaviour
         var repository = GameSceneRepository.Load()
             ?? throw new System.InvalidOperationException("Scene repository not found.");
         _controller = new SceneController<SceneKind, PopupKind>(repository);
-        _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
+        _controller.LoadAsync(SceneKind.Title).Forget();
     }
 
     [ContextMenu("Start Game")]
-    private void StartGame() => StartGameAsync(destroyCancellationToken).Forget();
+    private void StartGame() => StartGameAsync().Forget();
 
-    private async UniTask StartGameAsync(CancellationToken cancellationToken)
+    private async UniTask StartGameAsync()
     {
-        await _controller.LoadAsync(SceneKind.Game, cancellationToken);
+        await _controller.LoadAsync(SceneKind.Game);
 
-        await using var notice = await _controller.LoadAsync(PopupKind.Notice, cancellationToken);
-        await UniTask.Delay(2000, cancellationToken: cancellationToken);
+        await using var notice = await _controller.LoadAsync(PopupKind.Notice);
+        await UniTask.Delay(2000);
     }
 }
 ```
@@ -120,7 +119,7 @@ Pass a `PopupKind` to `SceneController.LoadAsync` to open a popup. Each call ret
 
 ```csharp
 var controller = new SceneController<SceneKind>(repository);
-await controller.LoadAsync(SceneKind.Title, cancellationToken);
+await controller.LoadAsync(SceneKind.Title);
 ```
 
 ## SceneController API
@@ -130,14 +129,14 @@ Use one `SceneController<TSceneKind>` for scene transitions, or `SceneController
 | Member | Behavior |
 | --- | --- |
 | `CurrentScene` | The last successfully loaded group key (`TSceneKind?`). Initially `null`. This is independent of Unity's active scene. |
-| `LoadAsync(sceneName, cancellationToken)` | Loads the target group, keeps shared scenes, then unloads scenes exclusive to the previous group. |
-| `LoadAsync(popup, cancellationToken)` | Available only with `TPopupKind`. Opens a new popup instance and returns an `IUniTaskAsyncDisposable` that closes it. |
-| `UnloadAllAsync(cancellationToken)` | Unloads the current group and resets `CurrentScene` to `null`. The bootstrap scene and separately opened popups stay loaded. |
-| `RestartAsync(forceImmediate, cancellationToken)` | Loads build index `0` in `LoadSceneMode.Single` and resets `CurrentScene` to `null`. The scene can have any name. |
+| `LoadAsync(sceneName, cancellationToken = default)` | Loads the target group, keeps shared scenes, then unloads scenes exclusive to the previous group. |
+| `LoadAsync(popup, cancellationToken = default)` | Available only with `TPopupKind`. Opens a new popup instance and returns an `IUniTaskAsyncDisposable` that closes it. |
+| `UnloadAllAsync(cancellationToken = default)` | Unloads the current group and resets `CurrentScene` to `null`. The bootstrap scene and separately opened popups stay loaded. |
+| `RestartAsync(forceImmediate, cancellationToken = default)` | Loads build index `0` in `LoadSceneMode.Single` and resets `CurrentScene` to `null`. The scene can have any name. |
 
 ### Cancellation and recovery
 
-- Choose a token that outlives the transition. A `destroyCancellationToken` from a scene being unloaded cancels the transition when Unity destroys its owner. The example keeps `GameFlow` in `Bootstrap` for this reason.
+- You can omit the cancellation token. If you pass one, choose a token that outlives the transition: a `destroyCancellationToken` from a scene being unloaded cancels the transition when Unity destroys its owner.
 - On failure or cancellation, the controller waits for Unity operations already in progress. It rolls back newly loaded scenes or attempts to restore the previous group if unloading has begun. Reloading a destroyed object does not restore its runtime state.
 - If loading and rollback both fail, the caller receives an `AggregateException` containing both errors. The controller does not retry that request. Queued requests can still run.
 
@@ -154,9 +153,9 @@ This example wraps `SceneController<SceneKind>` and stores only the `SceneKind` 
 ```csharp
 var controller = new SceneController<SceneKind>(repository);
 var stackController = new StackSceneController(controller);
-await stackController.PushAsync(SceneKind.Title, cancellationToken);
-await stackController.PushAsync(SceneKind.Game, cancellationToken);
-await stackController.PopAsync(cancellationToken); // Back to Title
+await stackController.PushAsync(SceneKind.Title);
+await stackController.PushAsync(SceneKind.Game);
+await stackController.PopAsync(); // Back to Title
 ```
 
 Reuse the same `StackSceneController` across transitions to keep the history.
@@ -181,7 +180,7 @@ public sealed class StackSceneController
     public StackSceneController(SceneController<SceneKind> controller) =>
         _controller = controller;
 
-    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken)
+    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken = default)
     {
         using var _ = await _gate.WaitScopeAsync(cancellationToken);
         var previous = _controller.CurrentScene;
@@ -192,7 +191,7 @@ public sealed class StackSceneController
         }
     }
 
-    public async UniTask<bool> PopAsync(CancellationToken cancellationToken)
+    public async UniTask<bool> PopAsync(CancellationToken cancellationToken = default)
     {
         using var _ = await _gate.WaitScopeAsync(cancellationToken);
         if (!_history.TryPeek(out var previous))

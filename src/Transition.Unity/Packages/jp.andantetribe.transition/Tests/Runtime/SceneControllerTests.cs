@@ -258,7 +258,9 @@ namespace Transition.Tests
             SceneManagerAPI.overrideAPI = sceneApi;
             try
             {
-                var restart = _controller.RestartAsync(false, cancellation.Token);
+                var restart = cancelAfterStart
+                    ? _controller.RestartAsync(false, cancellation.Token)
+                    : _controller.RestartAsync(false);
                 if (cancelAfterStart)
                 {
                     cancellation.Cancel();

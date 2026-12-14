@@ -73,7 +73,6 @@ Editor スクリプトからも、`Transition.Editor` 名前空間の `ContentDi
 `GameFlow.cs` を作成して `Bootstrap` 内の GameObject にアタッチします。Content Directory を使う場合は、Inspector で Repository を割り当てずに `GameSceneRepository.Load()` で取得できます。
 
 ```csharp
-using System.Threading;
 using Cysharp.Threading.Tasks;
 using Transition;
 using UnityEngine;
@@ -87,18 +86,18 @@ public sealed class GameFlow : MonoBehaviour
         var repository = GameSceneRepository.Load()
             ?? throw new System.InvalidOperationException("Scene repository not found.");
         _controller = new SceneController<SceneKind, PopupKind>(repository);
-        _controller.LoadAsync(SceneKind.Title, destroyCancellationToken).Forget();
+        _controller.LoadAsync(SceneKind.Title).Forget();
     }
 
     [ContextMenu("Start Game")]
-    private void StartGame() => StartGameAsync(destroyCancellationToken).Forget();
+    private void StartGame() => StartGameAsync().Forget();
 
-    private async UniTask StartGameAsync(CancellationToken cancellationToken)
+    private async UniTask StartGameAsync()
     {
-        await _controller.LoadAsync(SceneKind.Game, cancellationToken);
+        await _controller.LoadAsync(SceneKind.Game);
 
-        await using var notice = await _controller.LoadAsync(PopupKind.Notice, cancellationToken);
-        await UniTask.Delay(2000, cancellationToken: cancellationToken);
+        await using var notice = await _controller.LoadAsync(PopupKind.Notice);
+        await UniTask.Delay(2000);
     }
 }
 ```
@@ -120,7 +119,7 @@ public sealed class GameFlow : MonoBehaviour
 
 ```csharp
 var controller = new SceneController<SceneKind>(repository);
-await controller.LoadAsync(SceneKind.Title, cancellationToken);
+await controller.LoadAsync(SceneKind.Title);
 ```
 
 ## SceneController API
@@ -130,14 +129,14 @@ await controller.LoadAsync(SceneKind.Title, cancellationToken);
 | メンバー | 動作 |
 | --- | --- |
 | `CurrentScene` | 最後に遷移が完了したグループのキー（`TSceneKind?`）です。初期値は `null` で、Unity のアクティブシーンとは別に管理されます。 |
-| `LoadAsync(sceneName, cancellationToken)` | 遷移先をロードし、共有シーンを残して遷移元だけで使っていたシーンをアンロードします。 |
-| `LoadAsync(popup, cancellationToken)` | `TPopupKind` を指定した場合のみ使えます。ポップアップを1つ開き、そのインスタンスを閉じるための `IUniTaskAsyncDisposable` を返します。 |
-| `UnloadAllAsync(cancellationToken)` | 現在のグループをアンロードし、`CurrentScene` を `null` にします。起動シーンと個別に開いたポップアップは残ります。 |
-| `RestartAsync(forceImmediate, cancellationToken)` | ビルドインデックス `0` のシーンを `LoadSceneMode.Single` でロードし、`CurrentScene` を `null` にします。シーン名は任意です。 |
+| `LoadAsync(sceneName, cancellationToken = default)` | 遷移先をロードし、共有シーンを残して遷移元だけで使っていたシーンをアンロードします。 |
+| `LoadAsync(popup, cancellationToken = default)` | `TPopupKind` を指定した場合のみ使えます。ポップアップを1つ開き、そのインスタンスを閉じるための `IUniTaskAsyncDisposable` を返します。 |
+| `UnloadAllAsync(cancellationToken = default)` | 現在のグループをアンロードし、`CurrentScene` を `null` にします。起動シーンと個別に開いたポップアップは残ります。 |
+| `RestartAsync(forceImmediate, cancellationToken = default)` | ビルドインデックス `0` のシーンを `LoadSceneMode.Single` でロードし、`CurrentScene` を `null` にします。シーン名は任意です。 |
 
 ### キャンセルと復旧
 
-- 遷移が終わるまで有効なトークンを使ってください。遷移元のオブジェクトの `destroyCancellationToken` を渡すと、アンロードでそのオブジェクトが破棄されたときに遷移がキャンセルされます。この例では `GameFlow` を起動シーンの `Bootstrap` に置いています。
+- キャンセルトークンは省略できます。指定する場合は、遷移が終わるまで有効なトークンを使ってください。遷移元のオブジェクトの `destroyCancellationToken` を渡すと、アンロードでそのオブジェクトが破棄されたときに遷移がキャンセルされます。
 - 遷移に失敗した場合やキャンセルされた場合は、開始済みの Unity 操作の完了を待ちます。ロード中なら新規シーンをロールバックし、アンロードが始まっていれば元のシーン構成の復元を試みます。破棄済みオブジェクトの実行時の状態までは復元できません。
 - ロードとロールバックが両方失敗した場合は、両方の例外を含む `AggregateException` が返ります。失敗した要求の自動再試行は行わず、待機中の要求は引き続き処理します。
 
@@ -154,9 +153,9 @@ await controller.LoadAsync(SceneKind.Title, cancellationToken);
 ```csharp
 var controller = new SceneController<SceneKind>(repository);
 var stackController = new StackSceneController(controller);
-await stackController.PushAsync(SceneKind.Title, cancellationToken);
-await stackController.PushAsync(SceneKind.Game, cancellationToken);
-await stackController.PopAsync(cancellationToken); // Title に戻る
+await stackController.PushAsync(SceneKind.Title);
+await stackController.PushAsync(SceneKind.Game);
+await stackController.PopAsync(); // Title に戻る
 ```
 
 履歴を共有するため、シーン遷移には同じ `StackSceneController` を使います。
@@ -181,7 +180,7 @@ public sealed class StackSceneController
     public StackSceneController(SceneController<SceneKind> controller) =>
         _controller = controller;
 
-    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken)
+    public async UniTask PushAsync(SceneKind next, CancellationToken cancellationToken = default)
     {
         using var _ = await _gate.WaitScopeAsync(cancellationToken);
         var previous = _controller.CurrentScene;
@@ -192,7 +191,7 @@ public sealed class StackSceneController
         }
     }
 
-    public async UniTask<bool> PopAsync(CancellationToken cancellationToken)
+    public async UniTask<bool> PopAsync(CancellationToken cancellationToken = default)
     {
         using var _ = await _gate.WaitScopeAsync(cancellationToken);
         if (!_history.TryPeek(out var previous))
