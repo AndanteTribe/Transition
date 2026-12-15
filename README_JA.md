@@ -14,7 +14,7 @@ Inspector でシーンの組み合わせを登録し、`SceneController.LoadAsyn
 
 ## 要件
 - Unity 6000.6 以上
-- [UniTask](https://github.com/Cysharp/UniTask) 2.5.10 以上
+- [UniTask](https://github.com/Cysharp/UniTask) 2.5.11 以上
 - [UniTaskPlus](https://github.com/AndanteTribe/UniTaskPlus) 1.3.0 以上
 - （オプション）`AddressableSceneRepository` を使用する場合は [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 5.0.0 以上
 
