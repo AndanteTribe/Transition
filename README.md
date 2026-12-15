@@ -14,7 +14,7 @@ Define groups of scenes in the Inspector and pass a single enum value to `SceneC
 
 ## Requirements
 - Unity 6000.6 or later
-- [UniTask](https://github.com/Cysharp/UniTask) 2.5.10 or later
+- [UniTask](https://github.com/Cysharp/UniTask) 2.5.11 or later
 - [UniTaskPlus](https://github.com/AndanteTribe/UniTaskPlus) 1.3.0 or later
 - (Optional) [Addressables](https://docs.unity3d.com/Manual/com.unity.addressables.html) 5.0.0 or later when using `AddressableSceneRepository`
 
