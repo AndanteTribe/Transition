@@ -35,7 +35,17 @@ namespace Transition.Tests
                 Assert.That(ContentRepository.Load(""), Is.SameAs(loaded));
                 Assert.That(ContentRepository.Load("First"), Is.SameAs(first));
                 Assert.That(ContentRepository.Load("Second"), Is.SameAs(second));
+                Assert.That(ContentRepository.Load("second"), Is.Null);
                 Assert.That(ContentRepository.Load("Missing"), Is.Null);
+
+                Assert.That(AssetDatabase.MoveAsset($"{folder}/First.asset", $"{folder}/Renamed.asset"), Is.Empty);
+                Assert.That(ContentRepository.Load("First"), Is.Null);
+                Assert.That(ContentRepository.Load("Renamed"), Is.SameAs(first));
+                Assert.That(AssetDatabase.DeleteAsset($"{folder}/Second.asset"), Is.True);
+                var replacement = ScriptableObject.CreateInstance<ContentWithoutPopups>();
+                AssetDatabase.CreateAsset(replacement, $"{folder}/Second.asset");
+                Assert.That(ContentRepository.Load("Second"), Is.Null);
+                Assert.That(ContentWithoutPopups.Load("Second"), Is.SameAs(replacement));
             }
             finally
             {
@@ -44,11 +54,10 @@ namespace Transition.Tests
         }
 
         [Test]
-        public void OnlyRegisteredRepositoriesProduceContentAndManifestEntries()
+        public void BuildsOneDirectoryPerCompressionAndIncludesAllFilesInTheWebManifest()
         {
             // PrepareForBuild discovers all repository assets in the project and clears the last build.
-            if (TypeCache.GetTypesDerivedFrom(typeof(ContentDirectorySceneRepository<,>))
-                .Any(type => !type.IsAbstract && !type.ContainsGenericParameters && AssetDatabase.FindAssets($"t:{type.Name}").Length != 0))
+            if (AssetDatabase.FindAssetGUIDs($"t:{typeof(ContentDirectorySceneRepository<,>).Name}").Length != 0)
             {
                 Assert.Ignore("Requires a project without existing Content Directory repositories.");
             }
@@ -83,12 +92,22 @@ namespace Transition.Tests
                         serialized.ApplyModifiedPropertiesWithoutUndo();
                     }
                     AssetDatabase.CreateAsset(repository, $"{SceneTestAssets.Folder}/Repository.asset");
+                    AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<ContentRepository>(), $"{SceneTestAssets.Folder}/Second.asset");
+                    var uncompressed = ScriptableObject.CreateInstance<ContentWithoutPopups>();
+                    var lzma = ScriptableObject.CreateInstance<ContentWithoutPopups>();
+                    lzma.UseLzma = true;
+                    AssetDatabase.CreateAsset(uncompressed, $"{SceneTestAssets.Folder}/Uncompressed.asset");
+                    AssetDatabase.CreateAsset(lzma, $"{SceneTestAssets.Folder}/LZMA.asset");
+
                     Directory.CreateDirectory(Output);
                     File.WriteAllText(Output + "/obsolete", "");
                     processor.PrepareForBuild(CreateContext());
                     Assert.That(File.Exists(Output + "/obsolete"), Is.False);
+                    var directories = Directory.GetDirectories(Output);
+                    CollectionAssert.AreEquivalent(new[] { "0", "1", "2" }, directories.Select(Path.GetFileName));
+                    Assert.That(directories.All(path => Directory.EnumerateFiles(path).Any()), Is.True);
+                    Assert.That(directories.Count(path => Directory.EnumerateFiles(path, "*.archive").Any()), Is.EqualTo(2));
                     var files = Directory.GetFiles(Output, "*", SearchOption.AllDirectories);
-                    Assert.That(files, Is.Not.Empty);
                     CollectionAssert.AreEquivalent(files.Select(file => Path.GetRelativePath("Temp", file).Replace('\\', '/')),
                         File.ReadAllLines(Manifest));
                 }
