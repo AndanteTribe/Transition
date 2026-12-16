@@ -13,12 +13,16 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using static Transition.SceneRepository;
 #if UNITY_EDITOR
-using System.Linq;
 using UnityEditor;
 #endif
 
 namespace Transition
 {
+    internal interface IContentDirectorySceneRepository
+    {
+        BuildCompression Compression { get; }
+    }
+
     /// <summary>
     /// Loads scene groups from a Content Directory without popup support.
     /// </summary>
@@ -39,7 +43,8 @@ namespace Transition
     /// </summary>
     /// <typeparam name="TSceneKind">Scene key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
     /// <typeparam name="TPopupKind">Popup key enum. Unity dictionary serialization requires a 32-bit or smaller underlying type.</typeparam>
-    public abstract class ContentDirectorySceneRepository<TSceneKind, TPopupKind> : SceneRepository<TSceneKind, TPopupKind>
+    public abstract class ContentDirectorySceneRepository<TSceneKind, TPopupKind>
+        : SceneRepository<TSceneKind, TPopupKind>, IContentDirectorySceneRepository
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
 #pragma warning disable UAC1016
@@ -51,6 +56,12 @@ namespace Transition
 #pragma warning restore UAC1016
 
         /// <summary>
+        /// Compression used to build this repository's Content Directory. Repositories with the same
+        /// setting share a directory. Defaults to <see cref="BuildCompression.LZ4"/>.
+        /// </summary>
+        public virtual BuildCompression Compression => BuildCompression.LZ4;
+
+        /// <summary>
         /// Returns the first matching repository for these scene and popup kinds, or null if none exists.
         /// </summary>
         /// <param name="name">Case-sensitive asset name without the extension. An empty string matches any name.</param>
@@ -58,27 +69,22 @@ namespace Transition
         {
 #if UNITY_EDITOR
             var repositoryType = typeof(ContentDirectorySceneRepository<TSceneKind, TPopupKind>);
-            var repositories = TypeCache.GetTypesDerivedFrom(typeof(ContentDirectorySceneRepository<,>))
-                .Where(type => !type.IsAbstract && repositoryType.IsAssignableFrom(type))
-                .SelectMany(type =>
-                    AssetDatabase.FindAssets($"t:{type.Name}").Select(AssetDatabase.GUIDToAssetPath).Where(path => AssetDatabase.GetMainAssetTypeAtPath(path) == type))
-                .Select(AssetDatabase.LoadAssetAtPath<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>);
-#else
-            var handle = ContentDirectorySceneRepositoryInitializer.Handle;
-            if (!handle.IsValid)
+            foreach (var guid in ContentDirectorySceneRepositoryInitializer.FindRepositoryGuids())
             {
-                return null;
-            }
-            var repositories = ContentLoadManager.GetRootAssets<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>(handle);
-#endif
-            foreach (var repository in repositories)
-            {
+                if (!repositoryType.IsAssignableFrom(AssetDatabase.GetMainAssetTypeFromGUID(guid)))
+                {
+                    continue;
+                }
+                var repository = AssetDatabase.LoadAssetByGUID<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>(guid);
                 if (repository != null && (name == "" || repository.name == name))
                 {
                     return repository;
                 }
             }
             return null;
+#else
+            return ContentDirectorySceneRepositoryInitializer.FindRootAsset<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>(name);
+#endif
         }
 
         /// <summary>
@@ -206,13 +212,19 @@ namespace Transition
             ReadOnlyMemory<LoadableSceneId> next,
             CancellationToken cancellationToken)
         {
+            var parameters = new LoadSceneParameters(LoadSceneMode.Additive);
+            if (next.Length == 1)
+            {
+                await LoadSingleAsync(SceneManager.LoadSceneAsync(next.Span[0], parameters), cancellationToken);
+                return;
+            }
+
             var operations = ArrayPool<AsyncOperation?>.Shared.Rent(next.Length);
             var tasks = ArrayPool<UniTask>.Shared.Rent(next.Length);
             var count = 0;
             var observed = 0;
             try
             {
-                var parameters = new LoadSceneParameters(LoadSceneMode.Additive);
                 var first = SceneManager.LoadSceneAsync(next.Span[0], parameters);
                 var firstTask = LoadSingleAsync(first, cancellationToken).AsUniTask();
                 operations[count] = first;
@@ -237,7 +249,7 @@ namespace Transition
 
                 // A canceled load waits for its cleanup unload. Open the gates on the Unity thread
                 // so that unload isn't queued behind a scene still waiting for activation.
-                using var registration = cancellationToken.CanBeCanceled
+                using var registration = count > 1 && cancellationToken.CanBeCanceled
                     ? cancellationToken.UnsafeRegister(static state => ReleaseActivations((AsyncOperation?[])state!), operations)
                     : default;
                 // The first scene activates on load.
@@ -323,6 +335,11 @@ namespace Transition
         private static UniTask UnloadCoreAsync(
             ReadOnlySpan<LoadableSceneId> remaining, LoadableSceneId[] next, CancellationToken cancellationToken)
         {
+            if (remaining.Length == 1)
+            {
+                return UnloadSingleAsync(remaining[0], cancellationToken);
+            }
+
             var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Length);
             var taskCount = 0;
             try

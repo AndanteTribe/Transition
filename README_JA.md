@@ -52,6 +52,8 @@ public sealed class GameSceneRepository
 
 `SceneKind` の各値が1つのシーングループに対応します。Unity が辞書をシリアライズできるように、どちらの列挙型も基底型には 32 ビット以下の整数型を使ってください。
 
+`ContentDirectorySceneRepository` の圧縮設定は `Compression` をオーバーライドして変更できます（既定値は `BuildCompression.LZ4`）。同じ圧縮設定の Repository は1つの Content Directory にまとめられます。異なる設定の Repository で共有するシーンや依存アセットは、各ディレクトリに収録されます。
+
 ### 2. Inspector でシーンを登録する
 
 1. 起動用の `Bootstrap.unity` と下表の5つのシーンを作成します。Hierarchy で遷移を確認するだけなら空のシーンで構いません。この例では **File > Build Profiles > Scene List** で `Bootstrap` だけを有効にして、ビルドインデックス `0` にします。

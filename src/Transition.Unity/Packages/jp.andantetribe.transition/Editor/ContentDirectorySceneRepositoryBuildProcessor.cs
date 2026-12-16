@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -21,20 +23,11 @@ namespace Transition.Editor
                 File.Delete(WebManifest);
             }
             var roots = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (var type in TypeCache.GetTypesDerivedFrom(typeof(ContentDirectorySceneRepository<,>)))
+            foreach (var guid in ContentDirectorySceneRepositoryInitializer.FindRepositoryGuids())
             {
-                if (type.IsAbstract || type.ContainsGenericParameters)
+                if (typeof(IContentDirectorySceneRepository).IsAssignableFrom(AssetDatabase.GetMainAssetTypeFromGUID(guid)))
                 {
-                    continue;
-                }
-
-                foreach (var guid in AssetDatabase.FindAssets($"t:{type.Name}"))
-                {
-                    var path = AssetDatabase.GUIDToAssetPath(guid);
-                    if (AssetDatabase.GetMainAssetTypeAtPath(path) == type)
-                    {
-                        roots.Add(path);
-                    }
+                    roots.Add(AssetDatabase.GUIDToAssetPath(guid));
                 }
             }
 
@@ -48,25 +41,34 @@ namespace Transition.Editor
             {
                 Directory.Delete(output, true);
             }
-            Directory.CreateDirectory(output);
-            var paths = new string[roots.Count];
-            roots.CopyTo(paths);
-            var report = BuildPipeline.BuildContentDirectory(new BuildContentDirectoryParameters
+
+            var rootsByCompression = roots.GroupBy(static path =>
+                AssetDatabase.LoadMainAssetAtPath(path) is IContentDirectorySceneRepository repository
+                    ? repository.Compression
+                    : throw new BuildFailedException($"Cannot load scene repository: {path}"));
+            var index = 0;
+            foreach (var group in rootsByCompression)
             {
-                outputPath = output,
-                rootAssetPaths = paths,
-                extraScriptingDefines = context.BuildPlayerOptions.extraScriptingDefines,
-            });
-            if (report.summary.result != BuildResult.Succeeded)
-            {
-                throw new BuildFailedException($"Scene repository content build failed: {report.SummarizeErrors()}");
-            }
-            if (!BuildHistory.TryGetBuildReportDirectory(report.summary.buildSessionGuid, out var reportDirectory))
-            {
-                throw new BuildFailedException("Cannot locate the scene repository content build report.");
+                var name = (index++).ToString(CultureInfo.InvariantCulture);
+                var report = BuildPipeline.BuildContentDirectory(new BuildContentDirectoryParameters
+                {
+                    name = $"{DirectoryName}.{name}",
+                    outputPath = Path.Combine(output, name),
+                    rootAssetPaths = group.ToArray(),
+                    compression = group.Key,
+                    extraScriptingDefines = context.BuildPlayerOptions.extraScriptingDefines,
+                });
+                if (report.summary.result != BuildResult.Succeeded)
+                {
+                    throw new BuildFailedException($"Scene repository content build ({name}) failed: {report.SummarizeErrors()}");
+                }
+                if (!BuildHistory.TryGetBuildReportDirectory(report.summary.buildSessionGuid, out var reportDirectory))
+                {
+                    throw new BuildFailedException($"Cannot locate the scene repository content build report ({name}).");
+                }
+                context.AddPreviousBuildReportDirectory(reportDirectory);
             }
 
-            context.AddPreviousBuildReportDirectory(reportDirectory);
             context.AddAdditionalPathToStreamingAssets(output, DirectoryName);
             if (context.BuildPlayerOptions.target == BuildTarget.WebGL)
             {

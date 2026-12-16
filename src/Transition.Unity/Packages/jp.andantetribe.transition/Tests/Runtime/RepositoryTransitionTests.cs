@@ -23,6 +23,27 @@ namespace Transition.Tests
             (ContentRepository)CreateEmpty(typeof(ContentRepository));
 
         [UnityTest]
+        public IEnumerator CancelPendingSingleSceneOperationsRollsBackLoadAndRestoresUnload() => UniTask.ToCoroutine(async () =>
+        {
+            using var loading = new CancellationTokenSource();
+            var load = Controller.LoadAsync(SceneKind.Other, loading.Token);
+            Assert.That(load.Status, Is.EqualTo(UniTaskStatus.Pending));
+            loading.Cancel();
+            Assert.That(await load.SuppressCancellationThrow(), Is.True);
+            AssertState(null);
+
+            await Controller.LoadAsync(SceneKind.Other);
+            var original = Find("Shared");
+            using var unloading = new CancellationTokenSource();
+            var unload = Controller.UnloadAllAsync(unloading.Token);
+            Assert.That(unload.Status, Is.EqualTo(UniTaskStatus.Pending));
+            unloading.Cancel();
+            Assert.That(await unload.SuppressCancellationThrow(), Is.True);
+            AssertState(SceneKind.Other, "Shared");
+            Assert.That(original.isLoaded, Is.False);
+        });
+
+        [UnityTest]
         public IEnumerator DeletedSceneFailsAfterFirstLoadAndLeavesNoPendingScenes() => UniTask.ToCoroutine(async () =>
         {
             using var serialized = new SerializedObject(Repository);

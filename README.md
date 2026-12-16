@@ -52,6 +52,8 @@ public sealed class GameSceneRepository
 
 Each `SceneKind` value identifies a whole group. Use an underlying type of 32 bits or less for both enums so Unity can serialize the dictionaries.
 
+Override `Compression` on `ContentDirectorySceneRepository` to change the default (`BuildCompression.LZ4`). Repositories with the same compression setting share a Content Directory. Scenes and dependencies shared across different settings are packaged in each directory.
+
 ### 2. Assign scenes in the Inspector
 
 1. Create `Bootstrap.unity` and the five scenes in the table below. Empty scenes are enough to follow the transition in the Hierarchy. In **File > Build Profiles > Scene List**, enable only `Bootstrap` for this example and put it at build index `0`.
