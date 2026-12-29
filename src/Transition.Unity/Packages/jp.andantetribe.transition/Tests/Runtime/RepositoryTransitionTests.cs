@@ -8,11 +8,14 @@ using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using NUnit.Framework;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.TestTools.Constraints;
 using static Transition.Tests.SceneTestAssets;
+using Is = NUnit.Framework.Is;
 using Object = UnityEngine.Object;
 
 namespace Transition.Tests
@@ -196,6 +199,9 @@ namespace Transition.Tests
             public Action? BeforeLoad;
             public Action? BeforeUnload;
 
+            public override NativeArray<Scene> GetLoadedScenes(SceneKind kind, Allocator allocator) =>
+                Backend.GetLoadedScenes(kind, allocator);
+
             public override UniTask LoadAsync(SceneKind next, CancellationToken cancellationToken)
             {
                 BeforeLoad?.Invoke();
@@ -220,6 +226,41 @@ namespace Transition.Tests
             public override UniTask<IUniTaskAsyncDisposable> LoadAsync(PopupKind kind, CancellationToken cancellationToken) =>
                 Backend.LoadAsync(kind, cancellationToken);
         }
+
+        [UnityTest]
+        public IEnumerator GetLoadedScenesReturnsSnapshotInRegistrationOrder() => UniTask.ToCoroutine(async () =>
+        {
+            AssertScenes(SceneKind.Unknown);
+            AssertScenes(SceneKind.Empty);
+            AssertScenes(SceneKind.Game);
+            await Controller.LoadAsync(SceneKind.Title);
+            var shared = Find("Shared");
+            AssertScenes(SceneKind.Game, shared);
+
+            using var snapshot = Repository.GetLoadedScenes(SceneKind.Game, Allocator.Persistent);
+            await Controller.LoadAsync(SceneKind.Game);
+            AssertScenes(SceneKind.Game, Find("Map"), shared, Find("HUD"));
+            AssertScenes(SceneKind.Title, shared);
+            Assert.That(() => Repository.GetLoadedScenes(SceneKind.Game).Dispose(), Is.Not.AllocatingGCMemory());
+            Assert.That(snapshot.Length, Is.EqualTo(1));
+            Assert.That(snapshot[0], Is.EqualTo(shared));
+
+            await Controller.UnloadAllAsync();
+            AssertScenes(SceneKind.Game);
+
+            void AssertScenes(SceneKind kind, params Scene[] expected)
+            {
+                using var scenes = Repository.GetLoadedScenes(kind);
+                Assert.That(scenes.IsCreated, Is.EqualTo(expected.Length > 0));
+                Assert.That(scenes.Length, Is.EqualTo(expected.Length));
+                var index = 0;
+                foreach (var scene in scenes)
+                {
+                    Assert.That(scene, Is.EqualTo(expected[index++]));
+                }
+                Assert.That(index, Is.EqualTo(expected.Length));
+            }
+        });
 
         [UnityTest]
         public IEnumerator SharedSceneSurvivesReorderedGroupsRepeatedRequestsAndSubset() => UniTask.ToCoroutine(async () =>

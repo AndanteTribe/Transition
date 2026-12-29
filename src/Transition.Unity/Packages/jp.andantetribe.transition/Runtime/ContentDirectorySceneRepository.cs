@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Unity.Collections;
 using Unity.Loading;
 using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
@@ -85,6 +86,35 @@ namespace Transition
 #else
             return ContentDirectorySceneRepositoryInitializer.FindRootAsset<ContentDirectorySceneRepository<TSceneKind, TPopupKind>>(name);
 #endif
+        }
+
+        /// <inheritdoc/>
+        public override NativeArray<Scene> GetLoadedScenes(TSceneKind kind, Allocator allocator = Allocator.Temp)
+        {
+            if (!_scenes.TryGetValue(kind, out var ids) || ids is not { Length: > 0 })
+            {
+                return default;
+            }
+
+            var buffer = (Span<Scene>)stackalloc Scene[ids.Length];
+            var count = 0;
+            foreach (var id in ids.AsSpan())
+            {
+                var scene = SceneManager.GetSceneByLoadableSceneId(id);
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    buffer[count++] = scene;
+                }
+            }
+
+            if (count == 0)
+            {
+                return default;
+            }
+
+            var result = new NativeArray<Scene>(count, allocator, NativeArrayOptions.UninitializedMemory);
+            buffer[..count].CopyTo(result.AsSpan());
+            return result;
         }
 
         /// <summary>

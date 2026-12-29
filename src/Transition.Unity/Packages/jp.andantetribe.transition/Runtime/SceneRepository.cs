@@ -5,7 +5,9 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Transition
 {
@@ -79,6 +81,13 @@ namespace Transition
     public abstract class SceneRepository<TSceneKind, TPopupKind> : ScriptableObject
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
+        /// <summary>
+        /// Returns a snapshot of loaded scenes in registration order, including shared scenes.
+        /// Returns default (IsCreated is false) for unknown groups or when no scenes are loaded.
+        /// </summary>
+        /// <remarks>Dispose the returned array. With Allocator.Temp, use it within the current frame.</remarks>
+        public abstract NativeArray<Scene> GetLoadedScenes(TSceneKind kind, Allocator allocator = Allocator.Temp);
+
         /// <summary>
         /// Loads any missing scenes in the requested group.
         /// </summary>
