@@ -124,6 +124,16 @@ var controller = new SceneController<SceneKind>(repository);
 await controller.LoadAsync(SceneKind.Title);
 ```
 
+## Getting loaded scenes
+
+`SceneRepository.GetLoadedScenes` returns a `NativeArray<Scene>` snapshot of loaded scenes in registration order. Shared scenes appear in each group they belong to. Unknown keys and groups with no loaded scenes return `default` (`IsCreated == false`).
+
+```csharp
+using var scenes = repository.GetLoadedScenes(SceneKind.Title);
+```
+
+The caller owns the array. With the default `Allocator.Temp`, use and dispose of it within the same frame.
+
 ## SceneController API
 
 Use one `SceneController<TSceneKind>` for scene transitions, or `SceneController<TSceneKind, TPopupKind>` if you also use popups. It processes requests one at a time. Once a popup loads, the next request can start while the popup stays open. Within a group, loads can overlap and new scenes activate in registration order. Call the API and trigger cancellation on Unity's main thread.

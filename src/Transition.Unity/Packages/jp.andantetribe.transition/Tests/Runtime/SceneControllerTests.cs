@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using NUnit.Framework;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -550,6 +551,8 @@ namespace Transition.Tests
             public Action? OnUnloadAll { get; set; }
 
             private static string[] Scenes(Kind kind) => kind == Kind.Title ? Title : Game;
+
+            public override NativeArray<Scene> GetLoadedScenes(Kind kind, Allocator allocator) => default;
 
             public override UniTask LoadAsync(Kind next, CancellationToken cancellationToken) =>
                 LoadAsync(Array.Empty<string>(), Scenes(next), cancellationToken);

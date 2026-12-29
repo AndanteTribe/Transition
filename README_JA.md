@@ -124,6 +124,16 @@ var controller = new SceneController<SceneKind>(repository);
 await controller.LoadAsync(SceneKind.Title);
 ```
 
+## ロード済みシーンの取得
+
+`SceneRepository.GetLoadedScenes` は、呼び出し時点でロード済みの `Scene` を登録順に `NativeArray<Scene>` で返します。共有シーンはどの所属グループからも取得できます。未登録のキーや取得件数が 0 の場合は `default`（`IsCreated == false`）を返します。
+
+```csharp
+using var scenes = repository.GetLoadedScenes(SceneKind.Title);
+```
+
+返された配列は呼び出し側で破棄してください。既定の `Allocator.Temp` では同一フレーム内で使用してください。
+
 ## SceneController API
 
 シーン遷移は1つの `SceneController<TSceneKind>` で管理します。ポップアップも使う場合は `SceneController<TSceneKind, TPopupKind>` を使います。Controller は要求を1件ずつ処理します。ポップアップのロードが完了すると、開いたままでも次の要求を開始できます。グループ内では複数シーンのロードを並行して進め、新規シーンを登録順に有効化します。API の呼び出しとキャンセルの発火は、どちらも Unity のメインスレッドで行ってください。

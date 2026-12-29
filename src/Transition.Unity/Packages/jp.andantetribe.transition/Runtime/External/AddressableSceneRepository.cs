@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Unity.Collections;
 using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
@@ -49,6 +50,44 @@ namespace Transition
         [SerializeField]
         private Dictionary<TPopupKind, SceneReference>? _popups;
 #pragma warning restore UAC1016
+
+        /// <inheritdoc/>
+        public override NativeArray<Scene> GetLoadedScenes(TSceneKind kind, Allocator allocator = Allocator.Temp)
+        {
+            if (_scenes?.TryGetValue(kind, out var scenes) is not true || scenes is not { Length: > 0 })
+            {
+                return default;
+            }
+
+            var buffer = (Span<Scene>)stackalloc Scene[scenes.Length];
+            var count = 0;
+            foreach (var reference in scenes.AsSpan())
+            {
+                if (reference is not { Scene: { } asset })
+                {
+                    continue;
+                }
+                var operation = asset.OperationHandle;
+                if (!operation.IsValid() || !operation.IsDone || operation.Status != AsyncOperationStatus.Succeeded)
+                {
+                    continue;
+                }
+                var scene = operation.Convert<SceneInstance>().Result.Scene;
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    buffer[count++] = scene;
+                }
+            }
+
+            if (count == 0)
+            {
+                return default;
+            }
+
+            var result = new NativeArray<Scene>(count, allocator, NativeArrayOptions.UninitializedMemory);
+            buffer[..count].CopyTo(result.AsSpan());
+            return result;
+        }
 
         /// <summary>
         /// Loads any missing scenes in the requested group.
