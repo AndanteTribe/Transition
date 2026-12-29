@@ -62,9 +62,11 @@ public sealed class GameSceneRepository
 
 | フィールド | キー | シーンアセット（有効化順） |
 | --- | --- | --- |
-| Scenes | `Title` | `Shared.unity`, `Title.unity` |
-| Scenes | `Game` | `Shared.unity`, `Map.unity`, `HUD.unity` |
+| Scenes | `Title` | `Title.unity`, `Shared.unity` |
+| Scenes | `Game` | `Map.unity`, `Shared.unity`, `HUD.unity` |
 | Popups | `Notice` | `Notice.unity` |
+
+Repository の **Set Active Scene** は既定でオンです。グループのロード完了時に、先頭（登録インデックス `0`）のシーンをアクティブにします。上の例では `Game` に遷移すると `Map` のライティング設定が使われます。起動シーンをアクティブのままにしたい場合はオフにしてください。
 
 両グループの `Shared.unity` には**同じアセット**を指定します。参照が未設定またはリンク切れの場合、Scene List で有効なシーンを登録した場合、同じグループ内でシーンが重複した場合は、Inspector に警告が表示されます。ポップアップには、通常シーンや他のポップアップと重複しない専用のシーンを使ってください。
 
@@ -145,6 +147,8 @@ using var scenes = repository.GetLoadedScenes(SceneKind.Title);
 | `LoadAsync(popup, cancellationToken = default)` | `TPopupKind` を指定した場合のみ使えます。ポップアップを1つ開き、そのインスタンスを閉じるための `IUniTaskAsyncDisposable` を返します。 |
 | `UnloadAllAsync(cancellationToken = default)` | 現在のグループをアンロードし、`CurrentScene` を `null` にします。起動シーンと個別に開いたポップアップは残ります。 |
 | `RestartAsync(forceImmediate, cancellationToken = default)` | ビルドインデックス `0` のシーンを `LoadSceneMode.Single` でロードし、`CurrentScene` を `null` にします。シーン名は任意です。 |
+
+**Set Active Scene** は旧グループの復元時にも適用されます。ポップアップの開閉、空グループへの遷移、全アンロードではアクティブシーンの選択を Unity に任せます。
 
 ### キャンセルと復旧
 

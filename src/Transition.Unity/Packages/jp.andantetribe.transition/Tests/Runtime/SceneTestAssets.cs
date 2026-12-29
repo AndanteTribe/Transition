@@ -10,7 +10,7 @@ using UnityEngine.AddressableAssets;
 
 namespace Transition.Tests
 {
-    public enum SceneKind { Title, Game, Empty, Other, Unknown }
+    public enum SceneKind { Title, Game, Empty, Other, Unknown, SharedFirst }
     public enum PopupKind { Menu, Dialog, Unknown }
 
     public static class SceneTestAssets

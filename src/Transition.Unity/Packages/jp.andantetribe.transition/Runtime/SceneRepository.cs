@@ -12,7 +12,7 @@ using UnityEngine.SceneManagement;
 namespace Transition
 {
     /// <summary>
-    /// Provides defaults for scene repositories without popup support.
+    /// Provides shared scene operations and defaults for repositories without popup support.
     /// </summary>
     public static class SceneRepository
     {
@@ -37,6 +37,17 @@ namespace Transition
                 return UniTask.FromCanceled<IUniTaskAsyncDisposable>(cancellationToken);
             }
             throw new NotSupportedException("Popup loading requires a repository with an explicit popup kind.");
+        }
+
+        /// <summary>
+        /// Makes the first registered scene active once the entire group has loaded.
+        /// </summary>
+        internal static void SetActiveScene(in Scene scene)
+        {
+            if (scene != SceneManager.GetActiveScene() && !SceneManager.SetActiveScene(scene))
+            {
+                throw new InvalidOperationException($"Failed to make scene {scene.name} active.");
+            }
         }
 
         internal static async UniTask AwaitAllAsync(ReadOnlyMemory<UniTask> tasks, Exception? priorError)
@@ -81,6 +92,12 @@ namespace Transition
     public abstract class SceneRepository<TSceneKind, TPopupKind> : ScriptableObject
         where TSceneKind : unmanaged, Enum where TPopupKind : unmanaged, Enum
     {
+        /// <summary>
+        /// Whether to make the first registered scene active after loading a scene group.
+        /// </summary>
+        [SerializeField, Tooltip("Make the first registered scene active after loading a scene group.")]
+        protected bool _setActiveScene = true;
+
         /// <summary>
         /// Returns a snapshot of loaded scenes in registration order, including shared scenes.
         /// Returns default (IsCreated is false) for unknown groups or when no scenes are loaded.

@@ -26,27 +26,6 @@ namespace Transition.Tests
             (ContentRepository)CreateEmpty(typeof(ContentRepository));
 
         [UnityTest]
-        public IEnumerator CancelPendingSingleSceneOperationsRollsBackLoadAndRestoresUnload() => UniTask.ToCoroutine(async () =>
-        {
-            using var loading = new CancellationTokenSource();
-            var load = Controller.LoadAsync(SceneKind.Other, loading.Token);
-            Assert.That(load.Status, Is.EqualTo(UniTaskStatus.Pending));
-            loading.Cancel();
-            Assert.That(await load.SuppressCancellationThrow(), Is.True);
-            AssertState(null);
-
-            await Controller.LoadAsync(SceneKind.Other);
-            var original = Find("Shared");
-            using var unloading = new CancellationTokenSource();
-            var unload = Controller.UnloadAllAsync(unloading.Token);
-            Assert.That(unload.Status, Is.EqualTo(UniTaskStatus.Pending));
-            unloading.Cancel();
-            Assert.That(await unload.SuppressCancellationThrow(), Is.True);
-            AssertState(SceneKind.Other, "Shared");
-            Assert.That(original.isLoaded, Is.False);
-        });
-
-        [UnityTest]
         public IEnumerator DeletedSceneFailsAfterFirstLoadAndLeavesNoPendingScenes() => UniTask.ToCoroutine(async () =>
         {
             using var serialized = new SerializedObject(Repository);
@@ -88,6 +67,7 @@ namespace Transition.Tests
                 Add(serialized, SceneKind.Title, Guid("Title"), Guid("Shared"), Guid("Menu"));
                 Add(serialized, SceneKind.Game, Guid("Map"), Guid("Shared"), Guid("HUD"));
                 Add(serialized, SceneKind.Other, Guid("Shared"));
+                Add(serialized, SceneKind.SharedFirst, Guid("Shared"), Guid("Map"));
                 Add(serialized, SceneKind.Empty);
                 Add(serialized, PopupKind.Menu, Guid("Popup"));
                 serialized.ApplyModifiedPropertiesWithoutUndo();
@@ -288,6 +268,59 @@ namespace Transition.Tests
         });
 
         [UnityTest]
+        public IEnumerator DisablingSetActiveSceneKeepsTheOriginalSceneActive() => UniTask.ToCoroutine(async () =>
+        {
+            using var serialized = new SerializedObject(Repository);
+            serialized.FindProperty("_setActiveScene").boolValue = false;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            var initial = SceneManager.GetActiveScene();
+            await Controller.LoadAsync(SceneKind.Title);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(initial));
+            await Controller.LoadAsync(SceneKind.Game);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(initial));
+        });
+
+        [UnityTest]
+        public IEnumerator ActiveSceneFollowsRegistrationOrderIncludingSharedScenes() => UniTask.ToCoroutine(async () =>
+        {
+            await Controller.LoadAsync(SceneKind.Title);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Title")));
+
+            var shared = Find("Shared");
+            await Controller.LoadAsync(SceneKind.Other);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(shared));
+            await Controller.LoadAsync(SceneKind.Game);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Map")));
+
+            await using var popup = await Controller.LoadAsync(PopupKind.Menu);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Map")));
+            Assert.That(SceneManager.SetActiveScene(Find("Popup")), Is.True);
+            await Controller.LoadAsync(SceneKind.Empty);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Popup")));
+        });
+
+        [UnityTest]
+        public IEnumerator SharedFirstSceneBecomesActiveOnlyAfterTheRemainingLoadSucceeds() => UniTask.ToCoroutine(async () =>
+        {
+            await Controller.LoadAsync(SceneKind.Title);
+            var title = Find("Title");
+            var shared = Find("Shared");
+            using var source = new CancellationTokenSource();
+            var load = Controller.LoadAsync(SceneKind.SharedFirst, source.Token);
+            Assert.That(load.Status, Is.EqualTo(UniTaskStatus.Pending));
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(title));
+            source.Cancel();
+            Assert.That(await load.SuppressCancellationThrow(), Is.True);
+            AssertState(SceneKind.Title, "Title", "Shared", "Menu");
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(title));
+
+            await Controller.LoadAsync(SceneKind.SharedFirst);
+            AssertState(SceneKind.SharedFirst, "Shared", "Map");
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(shared));
+        });
+
+        [UnityTest]
         public IEnumerator QueuedUnloadThenImmediateReloadUsesFreshScenes() => UniTask.ToCoroutine(async () =>
         {
             var first = Controller.LoadAsync(SceneKind.Title, default);
@@ -299,6 +332,30 @@ namespace Transition.Tests
             await reload;
             CollectionAssert.AreEqual(new[] { "Title", "Shared", "Menu", "Title", "Shared", "Menu" }, _activated);
             AssertState(SceneKind.Title, "Title", "Shared", "Menu");
+        });
+
+        [UnityTest]
+        public IEnumerator CancelPendingSingleSceneOperationsRollsBackLoadAndRestoresUnload() => UniTask.ToCoroutine(async () =>
+        {
+            using var loading = new CancellationTokenSource();
+            var load = Controller.LoadAsync(SceneKind.Other, loading.Token);
+            Assert.That(load.Status, Is.EqualTo(UniTaskStatus.Pending));
+            loading.Cancel();
+            Assert.That(load.Status, Is.EqualTo(UniTaskStatus.Pending));
+            Assert.That(await load.SuppressCancellationThrow(), Is.True);
+            AssertState(null);
+
+            await Controller.LoadAsync(SceneKind.Other);
+            var original = Find("Shared");
+            using var unloading = new CancellationTokenSource();
+            var unload = Controller.UnloadAllAsync(unloading.Token);
+            Assert.That(unload.Status, Is.EqualTo(UniTaskStatus.Pending));
+            unloading.Cancel();
+            Assert.That(unload.Status, Is.EqualTo(UniTaskStatus.Pending));
+            Assert.That(await unload.SuppressCancellationThrow(), Is.True);
+            AssertState(SceneKind.Other, "Shared");
+            Assert.That(original.isLoaded, Is.False);
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Shared")));
         });
 
         [UnityTest]
@@ -353,6 +410,7 @@ namespace Transition.Tests
             Assert.That(await unload.SuppressCancellationThrow(), Is.True);
             AssertState(SceneKind.Game, "Map", "Shared", "HUD");
             Assert.That(_activated.Count, Is.EqualTo(6));
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Map")));
         });
 
         [UnityTest]
@@ -367,6 +425,7 @@ namespace Transition.Tests
             Assert.That(token.IsCancellationRequested, Is.True);
             Assert.That(caller == null, Is.True);
             AssertState(SceneKind.Title, "Title", "Shared", "Menu");
+            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Title")));
         });
 
         [UnityTest]

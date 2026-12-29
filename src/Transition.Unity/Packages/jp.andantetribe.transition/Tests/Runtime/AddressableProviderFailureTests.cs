@@ -134,9 +134,36 @@ namespace Transition.Tests
                 Assert.That(error, Is.SameAs(failure));
                 Assert.That(failed.IsValid(), Is.False);
                 AssertState(SceneKind.Title, "Title", "Shared", "Menu");
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Title")));
             }
             await Controller.LoadAsync(SceneKind.Game, default);
             AssertState(SceneKind.Game, "Map", "Shared", "HUD");
+        });
+
+        [UnityTest]
+        public IEnumerator RestoredGroupIsActiveEvenIfTargetCleanupFails() => UniTask.ToCoroutine(async () =>
+        {
+            await Controller.LoadAsync(SceneKind.Title);
+            var unloadError = new InvalidOperationException("Menu unload failed");
+            var cleanupError = new InvalidOperationException("Map cleanup failed");
+            using (new ProviderOverride
+            {
+                Unload = (_, handle) => handle.Result.Scene.name switch
+                {
+                    "Menu" => throw unloadError,
+                    "Map" => throw cleanupError,
+                    _ => null
+                }
+            })
+            {
+                var error = await ObserveFailure(Controller.LoadAsync(SceneKind.Game));
+                Assert.That(error, Is.TypeOf<AggregateException>());
+                CollectionAssert.AreEqual(new[] { unloadError, cleanupError }, ((AggregateException)error).InnerExceptions);
+                AssertState(SceneKind.Title, "Title", "Shared", "Menu", "Map");
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(Find("Title")));
+            }
+            // Reuse the Map handle left by the failed cleanup so teardown can release it.
+            await Controller.LoadAsync(SceneKind.Game);
         });
 
         [UnityTest]
