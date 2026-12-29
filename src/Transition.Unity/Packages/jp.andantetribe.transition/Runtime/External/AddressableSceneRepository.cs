@@ -203,21 +203,7 @@ namespace Transition
             {
                 // Each popup owns its handle, even when several instances share the same reference.
                 var operation = Addressables.LoadSceneAsync(id, LoadSceneMode.Additive);
-                var instance = await LoadSingleAsync(operation, cancellationToken);
-                if (!instance.Scene.isLoaded)
-                {
-                    var loadError = new InvalidOperationException($"Failed to load scene {operation.DebugName}.");
-                    try
-                    {
-                        Addressables.Release(operation);
-                        await operation.WaitForReleaseAsync();
-                    }
-                    catch (Exception cleanupError)
-                    {
-                        throw new AggregateException(loadError, cleanupError);
-                    }
-                    throw loadError;
-                }
+                await LoadSingleAsync(operation, activateOnLoad: true, cancellationToken);
                 return PopupScope.Create(operation);
             }
         }
@@ -243,8 +229,14 @@ namespace Transition
             AssetSceneReference? firstRegistered,
             CancellationToken cancellationToken)
         {
-            if (next.IsEmpty)
+            if (next.Length <= 1)
             {
+                if (next.Length == 1)
+                {
+                    var operation = next.Span[0].Scene!.LoadSceneAsync(LoadSceneMode.Additive);
+                    await LoadSingleAsync(operation, activateOnLoad: true, CancellationToken.None);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
                 if (firstRegistered != null)
                 {
                     SetActiveScene(firstRegistered.OperationHandle.Convert<SceneInstance>().Result.Scene);
@@ -272,18 +264,9 @@ namespace Transition
                 using var __ = ListPool<AsyncOperationHandle>.Get(out var dependencies);
                 var preloadTask = PreloadDependenciesAsync(scenes, dependencies, cancellationToken);
 
-                // The first scene activates on load.
                 try
                 {
-                    var operation = operations[observed++];
-                    var instance = await LoadSingleAsync(operation, CancellationToken.None);
-                    if (!instance.Scene.isLoaded)
-                    {
-                        var error = new InvalidOperationException($"Failed to load scene {operation.DebugName}.");
-                        (errors ??= new List<Exception>()).Add(error);
-                        Addressables.Release(operation);
-                        await operation.WaitForReleaseAsync();
-                    }
+                    await LoadSingleAsync(operations[observed++], activateOnLoad: true, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -320,7 +303,7 @@ namespace Transition
                     try
                     {
                         var operation = operations[observed++];
-                        var instance = await LoadSingleAsync(operation, CancellationToken.None);
+                        var instance = await LoadSingleAsync(operation, activateOnLoad: false, CancellationToken.None);
                         await instance.ActivateAsync().ToUniTask();
                         if (!instance.Scene.isLoaded)
                         {
@@ -429,13 +412,16 @@ namespace Transition
             }
         }
 
-        private static async UniTask<SceneInstance> LoadSingleAsync(AsyncOperationHandle<SceneInstance> handle, CancellationToken cancellationToken)
+        private static async UniTask<SceneInstance> LoadSingleAsync(
+            AsyncOperationHandle<SceneInstance> handle,
+            bool activateOnLoad,
+            CancellationToken cancellationToken)
         {
             try
             {
                 // UniTask 2.5.11 otherwise pools a canceled source while its Completed callback is still attached.
                 var instance = await handle.ToUniTask(cancelImmediately: true, cancellationToken: cancellationToken);
-                if (!instance.Scene.IsValid())
+                if (!instance.Scene.IsValid() || (activateOnLoad && !instance.Scene.isLoaded))
                 {
                     throw new InvalidOperationException($"Failed to load scene {handle.DebugName}.");
                 }
@@ -455,14 +441,13 @@ namespace Transition
                     }
                     finally
                     {
-                        if (handle.Status == AsyncOperationStatus.Failed || !handle.Result.Scene.IsValid())
+                        if (handle.Status == AsyncOperationStatus.Failed || !handle.Result.Scene.IsValid() || !handle.Result.Scene.isLoaded)
                         {
                             Addressables.Release(handle);
                             await handle.WaitForReleaseAsync();
                         }
                         else
                         {
-                            // Deferred scenes remain with the caller for activation before rollback.
                             await UnloadSingleAsync(handle, CancellationToken.None);
                         }
                     }
@@ -482,6 +467,11 @@ namespace Transition
         private static UniTask UnloadCoreAsync(
             ReadOnlySpan<SceneReference> remaining, SceneReference[] next, CancellationToken cancellationToken)
         {
+            if (remaining.Length == 1)
+            {
+                return UnloadSingleAsync(remaining[0], cancellationToken);
+            }
+
             var tasks = ArrayPool<UniTask>.Shared.Rent(remaining.Length);
             var taskCount = 0;
             try
