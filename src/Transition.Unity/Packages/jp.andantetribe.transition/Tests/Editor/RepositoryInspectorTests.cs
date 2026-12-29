@@ -144,7 +144,8 @@ namespace Transition.Tests
             {
                 var root = editor.CreateInspectorGUI();
                 var paths = root.Query<PropertyField>().ToList().Select(field => field.bindingPath);
-                Assert.That(paths, Does.Contain("_scenes").And.Contain("_popups"));
+                Assert.That(paths, Does.Contain("_scenes").And.Contain("_popups").And.Contain("_setActiveScene"));
+                Assert.That(_serialized.FindProperty("_setActiveScene").boolValue, Is.True);
                 var boxes = root.Query<HelpBox>().ToList();
                 Assert.That(boxes.All(box => box.messageType == HelpBoxMessageType.Warning));
                 CollectionAssert.AreEquivalent(warnings, boxes.Select(box => box.text));
@@ -204,7 +205,7 @@ namespace Transition.Tests
             {
                 var fields = editor.CreateInspectorGUI().Query<PropertyField>().ToList();
                 var paths = fields.Select(field => field.bindingPath);
-                Assert.That(paths, Does.Contain("_scenes").And.Not.Contain("_popups"));
+                Assert.That(paths, Does.Contain("_scenes").And.Contain("_setActiveScene").And.Not.Contain("_popups"));
             }
             finally
             {

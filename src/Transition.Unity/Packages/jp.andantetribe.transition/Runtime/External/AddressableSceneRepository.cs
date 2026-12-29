@@ -103,16 +103,18 @@ namespace Transition
                 return UniTask.FromCanceled(cancellationToken);
             }
 
-            for (var i = 0; i < nextScenes.Length; i++)
+            if (nextScenes.Length == 0)
             {
-                if (ShouldLoadScene(nextScenes[i].Scene!))
-                {
-                    var remainingNextScenes = nextScenes.AsMemory(i);
-                    return LoadCoreAsync(remainingNextScenes, cancellationToken);
-                }
+                return UniTask.CompletedTask;
             }
 
-            return UniTask.CompletedTask;
+            var start = 0;
+            while (start < nextScenes.Length && !ShouldLoadScene(nextScenes[start].Scene!))
+            {
+                start++;
+            }
+            AssetSceneReference? first = _setActiveScene ? nextScenes[0].Scene : null;
+            return LoadCoreAsync(nextScenes.AsMemory(start), first, cancellationToken);
         }
 
         /// <summary>
@@ -238,8 +240,18 @@ namespace Transition
 
         private static async UniTask LoadCoreAsync(
             ReadOnlyMemory<SceneReference> next,
+            AssetSceneReference? firstRegistered,
             CancellationToken cancellationToken)
         {
+            if (next.IsEmpty)
+            {
+                if (firstRegistered != null)
+                {
+                    SetActiveScene(firstRegistered.OperationHandle.Convert<SceneInstance>().Result.Scene);
+                }
+                return;
+            }
+
             var operations = ArrayPool<AsyncOperationHandle<SceneInstance>>.Shared.Rent(next.Length);
             var count = 0;
             var observed = 0;
@@ -339,6 +351,10 @@ namespace Transition
                 throw new AggregateException(errors);
             }
             cancellationToken.ThrowIfCancellationRequested();
+            if (firstRegistered != null)
+            {
+                SetActiveScene(firstRegistered.OperationHandle.Convert<SceneInstance>().Result.Scene);
+            }
         }
 
         // A later scene reaching its activation gate first would block earlier loads on Unity's queue.

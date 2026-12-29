@@ -62,9 +62,11 @@ Override `Compression` on `ContentDirectorySceneRepository` to change the defaul
 
 | Field | Key | Scene assets in activation order |
 | --- | --- | --- |
-| Scenes | `Title` | `Shared.unity`, `Title.unity` |
-| Scenes | `Game` | `Shared.unity`, `Map.unity`, `HUD.unity` |
+| Scenes | `Title` | `Title.unity`, `Shared.unity` |
+| Scenes | `Game` | `Map.unity`, `Shared.unity`, `HUD.unity` |
 | Popups | `Notice` | `Notice.unity` |
+
+**Set Active Scene** is enabled by default on the repository. Once the group loads, its first registered scene (index `0`) becomes active. In this example, switching to `Game` applies the lighting settings from `Map`. Disable this option to keep the bootstrap scene active.
 
 Assign the **same** `Shared.unity` asset to both groups. The Inspector warns about missing references, enabled Player scenes, and duplicates within a group. Each popup needs its own scene, separate from regular scenes and other popup keys.
 
@@ -145,6 +147,8 @@ Use one `SceneController<TSceneKind>` for scene transitions, or `SceneController
 | `LoadAsync(popup, cancellationToken = default)` | Available only with `TPopupKind`. Opens a new popup instance and returns an `IUniTaskAsyncDisposable` that closes it. |
 | `UnloadAllAsync(cancellationToken = default)` | Unloads the current group and resets `CurrentScene` to `null`. The bootstrap scene and separately opened popups stay loaded. |
 | `RestartAsync(forceImmediate, cancellationToken = default)` | Loads build index `0` in `LoadSceneMode.Single` and resets `CurrentScene` to `null`. The scene can have any name. |
+
+**Set Active Scene** also applies when restoring a previous group. Popups, empty groups, and `UnloadAllAsync` leave active scene selection to Unity.
 
 ### Cancellation and recovery
 

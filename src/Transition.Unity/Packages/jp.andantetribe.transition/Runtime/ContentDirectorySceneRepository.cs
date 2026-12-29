@@ -131,16 +131,18 @@ namespace Transition
                 return UniTask.FromCanceled(cancellationToken);
             }
 
-            for (var i = 0; i < nextScenes.Length; i++)
+            if (nextScenes.Length == 0)
             {
-                if (ShouldLoadScene(nextScenes[i]))
-                {
-                    var remainingNextScenes = nextScenes.AsMemory(i);
-                    return LoadCoreAsync(remainingNextScenes, cancellationToken);
-                }
+                return UniTask.CompletedTask;
             }
 
-            return UniTask.CompletedTask;
+            var start = 0;
+            while (start < nextScenes.Length && !ShouldLoadScene(nextScenes[start]))
+            {
+                start++;
+            }
+            LoadableSceneId? first = _setActiveScene ? nextScenes[0] : null;
+            return LoadCoreAsync(nextScenes.AsMemory(start), first, cancellationToken);
         }
 
         /// <summary>
@@ -240,12 +242,21 @@ namespace Transition
 
         private static async UniTask LoadCoreAsync(
             ReadOnlyMemory<LoadableSceneId> next,
+            LoadableSceneId? firstRegistered,
             CancellationToken cancellationToken)
         {
             var parameters = new LoadSceneParameters(LoadSceneMode.Additive);
-            if (next.Length == 1)
+            if (next.Length <= 1)
             {
-                await LoadSingleAsync(SceneManager.LoadSceneAsync(next.Span[0], parameters), cancellationToken);
+                if (next.Length == 1)
+                {
+                    await LoadSingleAsync(SceneManager.LoadSceneAsync(next.Span[0], parameters), cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                if (firstRegistered.HasValue)
+                {
+                    SetActiveScene(SceneManager.GetSceneByLoadableSceneId(firstRegistered.Value));
+                }
                 return;
             }
 
@@ -301,6 +312,12 @@ namespace Transition
                 ArrayPool<AsyncOperation?>.Shared.Return(operations);
                 Array.Clear(tasks, 0, count);
                 ArrayPool<UniTask>.Shared.Return(tasks);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (firstRegistered.HasValue)
+            {
+                SetActiveScene(SceneManager.GetSceneByLoadableSceneId(firstRegistered.Value));
             }
 
             static void ReleaseActivations(ReadOnlyMemory<AsyncOperation?> pending)
